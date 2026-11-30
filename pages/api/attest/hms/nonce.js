@@ -30,6 +30,9 @@ export default async function handler(req, res) {
     return res.status(403).json({ success: false, message: 'Forbidden' });
   }
 
+  // طباعة deviceId فقط (مقصوص + JSON.stringify لتفادي حقن أسطر في اللوج)
+  console.log('[HmsNonce] deviceId', JSON.stringify(String(req.body?.deviceId ?? '').slice(0, 100)));
+
   if (isRateLimited('hms-nonce', getClientIp(req), MAX_REQUESTS_PER_MINUTE_PER_IP)) {
     return res.status(429).json({ success: false, message: 'Too many requests' });
   }
