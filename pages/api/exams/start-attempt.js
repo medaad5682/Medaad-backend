@@ -1,5 +1,6 @@
 import { supabase } from '../../../lib/core/supabaseClient';
 import { checkUserAccess } from '../../../lib/auth/authHelper';
+import { withRateLimit } from '../../../lib/core/withRateLimit'; // 🚦 Rate limit per user (lib/core/rateLimitPolicies.js)
 
 function shuffleArray(array) {
   for (let i = array.length - 1; i > 0; i--) {
@@ -9,7 +10,7 @@ function shuffleArray(array) {
   return array;
 }
 
-export default async (req, res) => {
+const handler = async (req, res) => {
   const apiName = '[API: start-attempt]';
   
   // 🔍 1. تسجيل بداية الطلب (Debug Logs)
@@ -222,3 +223,6 @@ export default async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 };
+
+// 🚦 حد الطلبات (سياسة "exam")
+export default withRateLimit('exam', handler);

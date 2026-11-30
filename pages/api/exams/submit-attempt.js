@@ -1,8 +1,9 @@
 import { supabase } from '../../../lib/core/supabaseClient';
 import { checkUserAccess } from '../../../lib/auth/authHelper'; // 1. استيراد الحارس
 import { notifyTeacherExamSubmission } from '../../../lib/push/notifyHelper'; // 🔔 إشعار المعلم عند تسليم الامتحان
+import { withRateLimit } from '../../../lib/core/withRateLimit'; // 🚦 Rate limit per user (lib/core/rateLimitPolicies.js)
 
-export default async (req, res) => {
+const handler = async (req, res) => {
   const apiName = '[API: submit-attempt]';
   
   if (req.method !== 'POST') return res.status(405).json({ message: 'Method Not Allowed' });
@@ -288,3 +289,6 @@ export default async (req, res) => {
     return res.status(500).json({ error: err.message });
   }
 };
+
+// 🚦 حد الطلبات (سياسة "exam")
+export default withRateLimit('exam', handler);

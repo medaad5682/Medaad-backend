@@ -3,8 +3,9 @@ import { checkUserAccess } from '../../../lib/auth/authHelper';
 import { parsePlayerSettings, defaultPlayerSettings } from '../../../lib/content/playerSettingsHelper';
 import { checkSubjectAccess } from '../../../lib/access/accessCache'; // 🗄️ فحص الصلاحية المشترك (⏳ يراعي انتهاء الصلاحية — Feature B)
 import { getSetting } from '../../../lib/cache/appSettingsCache'; // ⚙️ كاش الإعدادات (التحكم: cacheConfig.js)
+import { withRateLimit } from '../../../lib/core/withRateLimit'; // 🚦 Rate limit per user (lib/core/rateLimitPolicies.js)
 
-export default async (req, res) => {
+const handler = async (req, res) => {
   if (req.method !== 'GET') return res.status(405).json({ message: 'Method Not Allowed' });
 
   const { subjectId } = req.query;
@@ -204,3 +205,6 @@ export default async (req, res) => {
     return res.status(500).json({ error: err.message });
   }
 };
+
+// 🚦 حد الطلبات (سياسة "secure")
+export default withRateLimit('secure', handler);

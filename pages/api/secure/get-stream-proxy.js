@@ -6,8 +6,9 @@ import { getSetting } from '../../../lib/cache/appSettingsCache'; // ⚙️ كا
 // ✅ 1. استيراد مكتبات Firebase
 import { db } from '../../../lib/core/firebaseAdmin';
 import admin from 'firebase-admin';
+import { withRateLimit } from '../../../lib/core/withRateLimit'; // 🚦 Rate limit per user (lib/core/rateLimitPolicies.js)
 
-export default async (req, res) => {
+const handler = async (req, res) => {
     const reqId = Math.random().toString(36).substring(7).toUpperCase();
     const log = (msg) => console.log(`🔍 [PROXY-${reqId}] ${msg}`);
     const errLog = (msg) => console.error(`❌ [ERROR-${reqId}] ${msg}`);
@@ -229,3 +230,6 @@ export default async (req, res) => {
         return res.status(500).json({ message: "Proxy Connection Error" });
     }
 };
+
+// 🚦 حد الطلبات (سياسة "secure")
+export default withRateLimit('secure', handler);

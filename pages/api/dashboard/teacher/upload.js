@@ -7,6 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto'; // ✅ [FIX F-13] استدعاء مكتبة التشفير المدمجة في Node.js لحساب البصمة
 import { postProcessUploadedPdf } from '../../../../lib/media/ilovepdf'; // 🧾 iLoveAPI: ضغط الـ PDF
+import { withRateLimit } from '../../../../lib/core/withRateLimit'; // 🚦 Rate limit per user (lib/core/rateLimitPolicies.js)
 
 // إعدادات الكونفج الخاصة بـ Next.js
 export const config = {
@@ -72,7 +73,7 @@ function runMiddleware(req, res, fn) {
 // ---------------------------------------------------------
 // 2. معالج الطلب الرئيسي (Handler)
 // ---------------------------------------------------------
-export default async (req, res) => {
+const handler = async (req, res) => {
   console.log("---------------------------------------------------------");
   console.log(`[Upload Step 0] New Request Received: ${req.method}`);
   
@@ -263,3 +264,6 @@ export default async (req, res) => {
     return res.status(500).json({ error: `Upload Failed: ${err.message}` });
   }
 };
+
+// 🚦 حد الطلبات (سياسة "upload-file")
+export default withRateLimit('upload-file', handler);

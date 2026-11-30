@@ -2,6 +2,7 @@ import { requireTeacherOrAdmin } from '../../../../lib/auth/dashboardHelper'; //
 import multer from 'multer';
 import fs from 'fs';
 import path from 'path';
+import { withRateLimit } from '../../../../lib/core/withRateLimit'; // 🚦 Rate limit per user (lib/core/rateLimitPolicies.js)
 
 // إعداد Multer (نفس منطق تطبيق المستخدم بالضبط)
 const storage = multer.memoryStorage();
@@ -22,7 +23,7 @@ function runMiddleware(req, res, fn) {
   });
 }
 
-export default async (req, res) => {
+const handler = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ message: 'Method Not Allowed' });
 
   // 1. التحقق من الصلاحية (تم استبدال verifyTeacher بـ requireTeacherOrAdmin)
@@ -77,3 +78,6 @@ export default async (req, res) => {
     return res.status(500).json({ error: err.message });
   }
 };
+
+// 🚦 حد الطلبات (سياسة "upload-avatar")
+export default withRateLimit('upload-avatar', handler);

@@ -3,6 +3,7 @@ import { verifyTeacher } from '../../../lib/teachers/teacherAuth';
 import { checkTeacherPermission } from '../../../lib/teachers/teacherPermissions'; // ✅ التحقق من صلاحيات المعلم
 import { supabase } from '../../../lib/core/supabaseClient';
 import { recordUploadSession, releaseUploadSession } from '../../../lib/media/uploadSessionLedger'; // 🔒 سجل جلسات الرفع
+import { withRateLimit } from '../../../lib/core/withRateLimit'; // 🚦 Rate limit per user (lib/core/rateLimitPolicies.js)
 
 // ===================================================================
 // 📱 [APP] إنشاء جلسة رفع مباشرة (TUS) من تطبيق المعلم إلى Bunny Stream
@@ -44,7 +45,7 @@ async function verifyChapterOwnership(chapterId, teacherId) {
   return courseTeacherId && String(courseTeacherId) === String(teacherId);
 }
 
-export default async function handler(req, res) {
+async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
@@ -149,3 +150,6 @@ export default async function handler(req, res) {
     tusEndpoint: 'https://video.bunnycdn.com/tusupload',
   });
 }
+
+// 🚦 حد الطلبات (سياسة "upload-session")
+export default withRateLimit('upload-session', handler);

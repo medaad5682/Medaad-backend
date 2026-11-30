@@ -4,6 +4,7 @@ import { checkTeacherPermission } from '../../../../lib/teachers/teacherPermissi
 import { supabase } from '../../../../lib/core/supabaseClient';
 import { createUploadLogger } from '../../../../lib/media/uploadLogger';
 import { recordUploadSession, releaseUploadSession } from '../../../../lib/media/uploadSessionLedger'; // 🔒 سجل جلسات الرفع
+import { withRateLimit } from '../../../../lib/core/withRateLimit'; // 🚦 Rate limit per user (lib/core/rateLimitPolicies.js)
 
 // ===================================================================
 // 🔑 إنشاء جلسة رفع مباشرة (TUS) من جهاز المعلم إلى Bunny Stream
@@ -50,7 +51,7 @@ async function verifyChapterOwnership(chapterId, teacherId, log) {
   return isOwner;
 }
 
-export default async function handler(req, res) {
+async function handler(req, res) {
   const log = createUploadLogger('create-upload-session');
   const requestStartedAt = Date.now();
 
@@ -283,3 +284,5 @@ export default async function handler(req, res) {
   return res.status(200).json(responseBody);
 }
 
+// 🚦 حد الطلبات (سياسة "upload-session")
+export default withRateLimit('upload-session', handler);

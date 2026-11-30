@@ -3,13 +3,14 @@ import { checkUserAccess } from '../../../lib/auth/authHelper';
 import fs from 'fs';
 import path from 'path';
 import { resolveStorageFile } from '../../../lib/media/safeStoragePath'; // 🔒 منع Path Traversal
+import { withRateLimit } from '../../../lib/core/withRateLimit'; // 🚦 Rate limit per user (lib/core/rateLimitPolicies.js)
 
 // إلغاء حدود حجم الاستجابة للسماح بالملفات الكبيرة
 export const config = {
   api: { responseLimit: false },
 };
 
-export default async (req, res) => {
+const handler = async (req, res) => {
   const apiName = '[API: get-pdf]';
   
   if (req.method !== 'GET') {
@@ -108,3 +109,6 @@ export default async (req, res) => {
     }
   }
 };
+
+// 🚦 حد الطلبات (سياسة "secure")
+export default withRateLimit('secure', handler);

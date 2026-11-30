@@ -2,6 +2,7 @@ import { verifyTeacher } from '../../../lib/teachers/teacherAuth';
 import multer from 'multer';
 import fs from 'fs';
 import path from 'path';
+import { withRateLimit } from '../../../lib/core/withRateLimit'; // 🚦 Rate limit per user (lib/core/rateLimitPolicies.js)
 
 // إعداد Multer (نفس منطق الامتحانات)
 const storage = multer.memoryStorage();
@@ -22,7 +23,7 @@ function runMiddleware(req, res, fn) {
   });
 }
 
-export default async (req, res) => {
+const handler = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ message: 'Method Not Allowed' });
 
   // 1. التحقق من الصلاحية
@@ -75,3 +76,6 @@ export default async (req, res) => {
     return res.status(500).json({ error: err.message });
   }
 };
+
+// 🚦 حد الطلبات (سياسة "upload-avatar")
+export default withRateLimit('upload-avatar', handler);

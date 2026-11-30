@@ -7,6 +7,7 @@ import crypto from 'crypto'; // ✅ استيراد مكتبة التشفير
 // ✅ 1. استيراد مكتبات Firebase
 import { db } from '../../../lib/core/firebaseAdmin';
 import admin from 'firebase-admin';
+import { withRateLimit } from '../../../lib/core/withRateLimit'; // 🚦 Rate limit per user (lib/core/rateLimitPolicies.js)
 
 // تم تغيير اسم المتغير الاحتياطي لتجنب التعارض
 const PYTHON_PROXY_BASE_URL = process.env.PYTHON_PROXY_BASE_URL;
@@ -142,7 +143,7 @@ async function extractBunnyQualities(masterUrl, log, errLog, videoInfo = '') {
     }
 }
 
-export default async (req, res) => {
+const handler = async (req, res) => {
     const reqId = Math.random().toString(36).substring(7).toUpperCase();
 
 // تعطيل جميع DEBUG logs
@@ -380,3 +381,6 @@ const errLog = (msg) => console.error(`❌ [ERROR-${reqId}] ${msg}`);
         res.status(500).json({ message: err.message });
     }
 };
+
+// 🚦 حد الطلبات (سياسة "secure")
+export default withRateLimit('secure', handler);
