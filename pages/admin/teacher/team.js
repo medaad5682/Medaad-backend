@@ -15,8 +15,9 @@ export default function TeamPage() {
   const [loading, setLoading] = useState(true);
 
   // الحالات الخاصة بالنوافذ والتنبيهات
-  const [promptData, setPromptData] = useState({ show: false, title: '', placeholder: '', onSubmit: null });
-  const [confirmData, setConfirmData] = useState({ show: false, message: '', onConfirm: null });
+  // نافذة إضافة مشرف: بحث بـ (اسم مستخدم / رقم هاتف / إيميل) ثم اختيار الحساب
+  const [addModal, setAddModal] = useState({ show: false, query: '', searching: false, results: null });
+  const [confirmData, setConfirmData] = useState({ show: false, message: '', onConfirm: null, tone: 'danger' });
   const [toast, setToast] = useState({ show: false, message: '', type: '' });
 
   // دوال مساعدة للعرض
@@ -24,8 +25,8 @@ export default function TeamPage() {
       setToast({ show: true, message: msg, type });
       setTimeout(() => setToast({ show:false, message:'', type:'' }), 3000);
   };
-  const showPrompt = (title, ph, cb) => setPromptData({ show: true, title, placeholder: ph, onSubmit: cb });
-  const showConfirm = (msg, cb) => setConfirmData({ show: true, message: msg, onConfirm: cb });
+  const showConfirm = (msg, cb, tone = 'danger') => setConfirmData({ show: true, message: msg, onConfirm: cb, tone });
+  const closeAdd = () => setAddModal({ show: false, query: '', searching: false, results: null });
 
   // 1. جلب بيانات الفريق
   const fetchTeam = async () => {
@@ -58,38 +59,45 @@ export default function TeamPage() {
               fetchTeam(); // تحديث القائمة
               return true;
           } else {
-              showToast(data.error, 'error');
+              showToast(data.error || 'حدث خطأ غير متوقع', 'error');
               return false;
           }
-      } catch (e) { showToast('خطأ اتصال', 'error'); }
+      } catch (e) { showToast('خطأ اتصال', 'error'); return false; }
   };
 
-  // 3. إضافة مشرف (البحث عن طالب وترقيته)
-  const handlePromote = () => {
-      showPrompt('أدخل اسم المستخدم (Username) للطالب:', 'مثال: ahmed_student', async (val) => {
-          if (!val) return;
-          const username = val.trim();
+  // 3. إضافة مشرف: البحث بمطابقة تامة على اسم المستخدم أو رقم الهاتف أو الإيميل
+  const handlePromote = () => setAddModal({ show: true, query: '', searching: false, results: null });
 
-          // أولاً: نبحث عن الطالب للتأكد من وجوده والحصول على ID
-          try {
-            const searchRes = await fetch(`/api/dashboard/teacher/team?mode=search&query=${username}`);
-            const students = await searchRes.json();
-            
-            // البحث عن تطابق تام لاسم المستخدم
-            const targetStudent = students.find(s => s.username === username);
+  const handleSearch = async () => {
+      const q = addModal.query.trim();
+      if (q.length < 3) { showToast('أدخل 3 أحرف/أرقام على الأقل', 'error'); return; }
 
-            if (targetStudent) {
-                // إذا وجدنا الطالب، نؤكد الترقية
-                showConfirm(`هل تريد ترقية الطالب "${targetStudent.first_name}" ليكون مشرفاً؟\n(سيحصل على صلاحية الوصول للكورسات ولوحة التحكم)`, () => {
-                    handleAction('promote', { userId: targetStudent.id });
-                });
-            } else {
-                showToast('لم يتم العثور على طالب بهذا الاسم', 'error');
-            }
-          } catch (err) {
-            showToast('حدث خطأ أثناء البحث', 'error');
+      setAddModal(m => ({ ...m, searching: true, results: null }));
+      try {
+          // encodeURIComponent ضروري: الإيميل فيه @ و + وبعض الأرقام قد تحمل +
+          const res = await fetch(`/api/dashboard/teacher/team?mode=search&query=${encodeURIComponent(q)}`);
+          const data = await res.json();
+          if (!res.ok) {
+              showToast(data.error || 'حدث خطأ أثناء البحث', 'error');
+              setAddModal(m => ({ ...m, searching: false }));
+              return;
           }
-      });
+          setAddModal(m => ({ ...m, searching: false, results: Array.isArray(data) ? data : [] }));
+      } catch (err) {
+          showToast('حدث خطأ أثناء البحث', 'error');
+          setAddModal(m => ({ ...m, searching: false }));
+      }
+  };
+
+  const handleSelectCandidate = (student) => {
+      showConfirm(
+          `هل تريد ترقية الطالب "${student.first_name || student.username}" ليكون مشرفاً؟\n(سيحصل على صلاحية الوصول للكورسات ولوحة التحكم)`,
+          async () => {
+              const ok = await handleAction('promote', { userId: student.id });
+              if (ok) closeAdd();
+          },
+          'success'
+      );
   };
 
   // 4. حذف مشرف (سحب الصلاحيات)
@@ -184,33 +192,54 @@ export default function TeamPage() {
       </div>
 
       {/* --- نوافذ التنبيهات (Alerts & Prompts) --- */}
-      {promptData.show && (
-        <div className="modal-overlay alert-mode" onClick={() => setPromptData({...promptData,show:false})}>
+      {addModal.show && (
+        <div className="modal-overlay alert-mode" onClick={closeAdd}>
             <div className="modal-box small" onClick={e => e.stopPropagation()}>
                 <div className="modal-header">
                     <h3>🔍 إضافة مشرف</h3>
-                    <button className="close-icon" onClick={() => setPromptData({...promptData,show:false})}>
+                    <button className="close-icon" onClick={closeAdd}>
                         {Icons.close}
                     </button>
                 </div>
                 <div className="modal-body">
-                    <p className="prompt-label">{promptData.title}</p>
-                    <input 
-                        id="pIn" 
-                        autoFocus 
-                        className="input" 
-                        placeholder={promptData.placeholder} 
-                        onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                                promptData.onSubmit(e.target.value); 
-                                setPromptData({...promptData,show:false});
-                            }
-                        }}
+                    <p className="prompt-label">أدخل اسم المستخدم أو رقم الهاتف أو البريد الإلكتروني للطالب:</p>
+                    <input
+                        autoFocus
+                        className="input ltr-dir"
+                        placeholder="username / 01xxxxxxxxx / name@email.com"
+                        value={addModal.query}
+                        onChange={(e) => setAddModal(m => ({ ...m, query: e.target.value, results: null }))}
+                        onKeyDown={(e) => { if (e.key === 'Enter' && !addModal.searching) handleSearch(); }}
                     />
+                    <p className="hint-text">البحث بمطابقة تامة للبيانات (بدون بحث جزئي).</p>
+
+                    {addModal.results && addModal.results.length === 0 && (
+                        <div className="no-results">لم يتم العثور على طالب بهذه البيانات.</div>
+                    )}
+
+                    {addModal.results && addModal.results.length > 0 && (
+                        <div className="results-list">
+                            {addModal.results.map(st => (
+                                <button key={st.id} type="button" className="result-item" onClick={() => handleSelectCandidate(st)}>
+                                    <div className="avatar-mini">{st.first_name?.[0] || '؟'}</div>
+                                    <div className="result-info">
+                                        <span className="name-text">{st.first_name || 'بدون اسم'}</span>
+                                        <span className="result-meta">@{st.username}</span>
+                                        {(st.phone || st.email) && (
+                                            <span className="result-meta ltr-dir">{[st.phone, st.email].filter(Boolean).join(' · ')}</span>
+                                        )}
+                                    </div>
+                                    <span className="result-action">ترقية</span>
+                                </button>
+                            ))}
+                        </div>
+                    )}
                 </div>
                 <div className="modal-footer">
-                    <button type="button" className="btn-cancel" onClick={()=>setPromptData({...promptData,show:false})}>إلغاء</button>
-                    <button onClick={()=>{promptData.onSubmit(document.getElementById('pIn').value); setPromptData({...promptData,show:false})}} className="btn-confirm success-bg">بحث وترقية</button>
+                    <button type="button" className="btn-cancel" onClick={closeAdd}>إلغاء</button>
+                    <button type="button" onClick={handleSearch} disabled={addModal.searching} className="btn-confirm success-bg">
+                        {addModal.searching ? 'جاري البحث...' : 'بحث'}
+                    </button>
                 </div>
             </div>
         </div>
@@ -230,7 +259,7 @@ export default function TeamPage() {
                 </div>
                 <div className="modal-footer">
                     <button type="button" className="btn-cancel" onClick={()=>setConfirmData({...confirmData,show:false})}>تراجع</button>
-                    <button onClick={()=>{confirmData.onConfirm(); setConfirmData({...confirmData,show:false})}} className="btn-confirm danger-bg">نعم، تأكيد</button>
+                    <button onClick={()=>{confirmData.onConfirm(); setConfirmData({...confirmData,show:false})}} className={`btn-confirm ${confirmData.tone === 'success' ? 'success-bg' : 'danger-bg'}`}>نعم، تأكيد</button>
                 </div>
             </div>
         </div>
@@ -312,6 +341,16 @@ export default function TeamPage() {
         .btn-confirm.success-bg:hover { background: #16a34a; transform: translateY(-2px); box-shadow: 0 4px 12px rgba(34, 197, 94, 0.3); }
         .btn-confirm.danger-bg { background: #ef4444; }
         .btn-confirm.danger-bg:hover { background: #dc2626; transform: translateY(-2px); box-shadow: 0 4px 12px rgba(239, 68, 68, 0.3); }
+
+        .hint-text { margin: 8px 0 0; color: var(--text-muted); font-size: 0.8rem; }
+        .no-results { margin-top: 14px; padding: 12px; text-align: center; color: var(--text-muted); font-size: 0.9rem; border: 1px dashed var(--border); border-radius: 10px; }
+        .results-list { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; max-height: 240px; overflow-y: auto; }
+        .result-item { display: flex; align-items: center; gap: 12px; width: 100%; text-align: right; background: var(--bg-base); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; cursor: pointer; color: var(--text-primary); font-family: inherit; transition: 0.2s; }
+        .result-item:hover { border-color: var(--gold); background: var(--bg-hover); }
+        .result-info { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+        .result-meta { color: var(--text-muted); font-size: 0.8rem; font-family: monospace; overflow: hidden; text-overflow: ellipsis; }
+        .result-action { color: var(--gold); font-weight: bold; font-size: 0.85rem; }
+        .btn-confirm:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
 
         @keyframes popIn { from { transform: scale(0.95) translateY(10px); opacity: 0; } to { transform: scale(1) translateY(0); opacity: 1; } }
 

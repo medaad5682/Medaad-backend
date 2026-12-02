@@ -1,6 +1,7 @@
 import { supabase } from '../../../../lib/core/supabaseClient';
 import { requireTeacherOrAdmin } from '../../../../lib/auth/dashboardHelper';
 import { invalidateUserCaches } from '../../../../lib/access/accessCache'; // 🗄️ إبطال الكاش (cacheConfig.js)
+import { normalizeUserId, findStudentsByIdentifier, toPublicCandidate, resolvePromoteTarget } from '../../../../lib/teachers/moderatorLookup';
 
 // 🔒 حد معدّل لبحث الطلاب (في الذاكرة، لكل حساب): حتى مع المطابقة التامة،
 // نمنع التخمين الآلي (تجربة آلاف اليوزرات/الأرقام) لتجميع بيانات الطلاب.
@@ -48,10 +49,10 @@ export default async (req, res) => {
       }
 
       // البحث عن طالب لإضافته كمشرف
-      // 🔒 مطابقة تامة 100% على اسم المستخدم أو رقم الهاتف فقط:
+      // 🔒 مطابقة تامة 100% على اسم المستخدم أو رقم الهاتف أو الإيميل:
       //    - لا بحث جزئي ولا بالاسم الأول (كان ممكن تخمين حروف وتسريب بيانات كل الطلاب)
       //    - فلاتر .eq منفصلة بدل .or(string) حتى لا يمكن حقن شروط في الفلتر
-      //    - الرد: id, first_name, username فقط (بدون الهاتف)
+      //    - الرد: id, first_name, username + هاتف/إيميل مُقنّعان (للتمييز بين النتائج فقط)
       if (mode === 'search') {
         const q = typeof query === 'string' ? query.trim() : '';
         if (q.length < 3 || q.length > 64) return res.status(200).json([]);
@@ -60,32 +61,24 @@ export default async (req, res) => {
           return res.status(429).json({ error: 'محاولات بحث كثيرة، حاول بعد دقيقة' });
         }
 
-        const base = () => supabase
-          .from('users')
-          .select('id, first_name, username')
-          .eq('role', 'student');
-
-        const [byUsername, byPhone] = await Promise.all([
-          base().eq('username', q).limit(1),
-          base().eq('phone', q).limit(5),
-        ]);
-        if (byUsername.error) throw byUsername.error;
-        if (byPhone.error) throw byPhone.error;
-
-        const seen = new Set();
-        const results = [...(byUsername.data || []), ...(byPhone.data || [])]
-          .filter(u => (seen.has(u.id) ? false : (seen.add(u.id), true)));
-        return res.status(200).json(results);
+        const { results, error: searchError } = await findStudentsByIdentifier(q);
+        if (searchError) throw searchError;
+        return res.status(200).json(results.map(toPublicCandidate));
       }
     }
 
     // --- POST (Promote/Demote) ---
     if (req.method === 'POST') {
-      const { action, userId: targetUserId } = req.body;
-      if (typeof targetUserId !== 'string' || !targetUserId) return res.status(400).json({ error: 'userId is required' });
+      const { action } = req.body || {};
 
       // ترقية
       if (action === 'promote') {
+        // 🆔 الهدف: userId (من نتيجة البحث) أو identifier (username/phone/email بمطابقة تامة)
+        // ملاحظة: كان الفحص السابق `typeof userId !== 'string'` يرفض الـ id الرقمي (سبب خطأ userId is required)
+        const target = await resolvePromoteTarget(req.body);
+        if (target.error) return res.status(target.status).json({ error: target.error });
+        const targetUserId = target.id;
+
         // تحديث الدور وربطه بي
         const { data: promoted, error: promoteError } = await supabase.from('users')
           .update({ role: 'moderator', teacher_profile_id: teacherId })
@@ -109,6 +102,9 @@ export default async (req, res) => {
 
       // إلغاء الترقية
       if (action === 'demote') {
+        const targetUserId = normalizeUserId(req.body?.userId);
+        if (targetUserId === null) return res.status(400).json({ error: 'userId is required' });
+
         // التأكد أنه مشرف تابع لي
         const { data: userCheck } = await supabase.from('users').select('id')
             .eq('id', targetUserId).eq('teacher_profile_id', teacherId)
@@ -129,7 +125,11 @@ export default async (req, res) => {
         invalidateUserCaches(targetUserId); // 🗄️ تغيّر الدور + سُحبت صلاحيات الكورسات
         return res.status(200).json({ success: true });
       }
+
+      return res.status(400).json({ error: 'إجراء غير معروف' });
     }
+
+    return res.status(405).json({ error: 'Method Not Allowed' });
 
   } catch (err) {
     return res.status(500).json({ error: err.message });

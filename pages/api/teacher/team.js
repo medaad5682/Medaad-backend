@@ -1,6 +1,7 @@
 import { supabase } from '../../../lib/core/supabaseClient';
 import { checkUserAccess } from '../../../lib/auth/authHelper'; // سنستخدم هذا فقط للتحقق من صحة التوكن والجهاز
 import { invalidateUserCaches } from '../../../lib/access/accessCache'; // 🗄️ إبطال الكاش (cacheConfig.js)
+import { normalizeUserId, findStudentsByIdentifier, toPublicCandidate, resolvePromoteTarget } from '../../../lib/teachers/moderatorLookup';
 
 // 🔒 حد معدّل لبحث الطلاب (في الذاكرة، لكل حساب): حتى مع المطابقة التامة،
 // نمنع التخمين الآلي (تجربة آلاف اليوزرات/الأرقام) لتجميع بيانات الطلاب.
@@ -23,9 +24,6 @@ function isSearchRateLimited(key) {
   }
   return false;
 }
-
-// إخفاء معظم رقم الهاتف في نتيجة البحث (التطبيق يعرضه تحت الاسم، فنبقي آخر 3 أرقام فقط)
-const maskPhone = (p) => (p ? '*'.repeat(Math.max(0, String(p).length - 3)) + String(p).slice(-3) : '');
 
 export default async (req, res) => {
   // =================================================================
@@ -87,10 +85,10 @@ export default async (req, res) => {
       }
 
       // 2. البحث عن طالب لترقيته
-      // 🔒 مطابقة تامة 100% على اسم المستخدم أو رقم الهاتف فقط:
+      // 🔒 مطابقة تامة 100% على اسم المستخدم أو رقم الهاتف أو الإيميل:
       //    - لا بحث جزئي ولا بالاسم الأول (كان ممكن تخمين حروف وتسريب بيانات كل الطلاب)
       //    - فلاتر .eq منفصلة بدل .or(string) حتى لا يمكن حقن شروط في الفلتر
-      //    - رقم الهاتف في الرد مُخفى (آخر 3 أرقام فقط)
+      //    - الهاتف والإيميل في الرد مُقنّعان
       if (mode === 'search') {
         const q = typeof query === 'string' ? query.trim() : '';
         if (q.length < 3 || q.length > 64) return res.status(200).json([]);
@@ -99,23 +97,9 @@ export default async (req, res) => {
           return res.status(429).json({ error: 'محاولات بحث كثيرة، حاول بعد دقيقة' });
         }
 
-        const base = () => supabase
-          .from('users')
-          .select('id, first_name, username, phone')
-          .eq('role', 'student'); // نبحث في الطلاب فقط
-
-        const [byUsername, byPhone] = await Promise.all([
-          base().eq('username', q).limit(1),
-          base().eq('phone', q).limit(5),
-        ]);
-        if (byUsername.error) throw byUsername.error;
-        if (byPhone.error) throw byPhone.error;
-
-        const seen = new Set();
-        const results = [...(byUsername.data || []), ...(byPhone.data || [])]
-          .filter(u => (seen.has(u.id) ? false : (seen.add(u.id), true)))
-          .map(u => ({ id: u.id, first_name: u.first_name, username: u.username, phone: maskPhone(u.phone) }));
-        return res.status(200).json(results);
+        const { results, error: searchError } = await findStudentsByIdentifier(q);
+        if (searchError) throw searchError;
+        return res.status(200).json(results.map(toPublicCandidate));
       }
     }
 
@@ -123,11 +107,16 @@ export default async (req, res) => {
     // POST: ترقية طالب أو حذف مشرف
     // =================================================================
     if (req.method === 'POST') {
-      const { action, userId: targetUserId } = req.body; // تغيير الاسم لتجنب التعارض
-      if (typeof targetUserId !== 'string' || !targetUserId) return res.status(400).json({ error: 'userId is required' });
+      const { action } = req.body || {};
 
       // 🅰️ ترقية طالب إلى مشرف + منح صلاحيات الكورسات
       if (action === 'promote') {
+        // 🆔 الهدف: userId (من نتيجة البحث) أو identifier (username/phone/email بمطابقة تامة)
+        // ملاحظة: كان الفحص السابق `typeof userId !== 'string'` يرفض الـ id الرقمي (سبب خطأ userId is required)
+        const target = await resolvePromoteTarget(req.body);
+        if (target.error) return res.status(target.status).json({ error: target.error });
+        const targetUserId = target.id;
+
         // 1. تحديث دور المستخدم وربطه بالمعلم
         const { data: promoted, error: updateError } = await supabase
           .from('users')
@@ -167,6 +156,9 @@ export default async (req, res) => {
 
       // 🅱️ سحب الإشراف (إعادته كطالب) وحذف الصلاحيات
       if (action === 'demote') {
+        const targetUserId = normalizeUserId(req.body?.userId);
+        if (targetUserId === null) return res.status(400).json({ error: 'userId is required' });
+
         // التحقق أولاً أن هذا المشرف يتبع هذا المعلم (لمنع حذف مشرفي معلمين آخرين)
         const { data: userCheck } = await supabase
             .from('users')
