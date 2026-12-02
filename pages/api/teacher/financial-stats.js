@@ -31,6 +31,12 @@ export default async (req, res) => {
   const auth = await verifyTeacher(req);
   if (auth.error) return res.status(auth.status).json({ error: auth.error });
 
+  // 🔐 المشرف (moderator) لا يرى الأرباح ولا أي بيانات مالية نهائياً، ولا إحصائيات
+  //    كل كورسات المدرس. الفحص قبل أي قراءة من قاعدة البيانات.
+  if (auth.role === 'moderator') {
+    return res.status(403).json({ error: 'الإحصائيات المالية غير متاحة لحساب المشرف' });
+  }
+
   // 🛠️ تعديل هام: استخدام teacher_profile_id (الملف المالي) إذا وجد، وإلا استخدام معرف المستخدم
   const teacherId = auth.teacher_profile_id || auth.teacherId;
 
