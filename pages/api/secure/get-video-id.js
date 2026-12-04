@@ -8,6 +8,7 @@ import crypto from 'crypto'; // ✅ استيراد مكتبة التشفير
 import { db } from '../../../lib/core/firebaseAdmin';
 import admin from 'firebase-admin';
 import { withRateLimit } from '../../../lib/core/withRateLimit'; // 🚦 Rate limit per user (lib/core/rateLimitPolicies.js)
+import { getGlobalState, TtlLruCache, singleFlight, bump, isAuthCacheDisabled } from '../../../lib/cache/cacheConfig'; // 🗄️ نفس بنية الكاش المستخدمة في باقي المشروع
 
 // تم تغيير اسم المتغير الاحتياطي لتجنب التعارض
 const PYTHON_PROXY_BASE_URL = process.env.PYTHON_PROXY_BASE_URL;
@@ -143,6 +144,130 @@ async function extractBunnyQualities(masterUrl, log, errLog, videoInfo = '') {
     }
 }
 
+// ===================================================================
+// ✅ [جديد] كاش رابط Bunny (رابط واحد لكل فيديو يُشارَك بين كل الطلاب)
+// ===================================================================
+// قبل: كل طلب كان يولّد توكن جديد (expires مختلف) + يعمل طلب HTTP لـ Bunny
+//      لتحليل الـ master playlist => رابط مختلف لكل طالب وضغط على Bunny.
+// بعد: الرابط يُولَّد مرة واحدة لكل bunny_video_id ثم يُخزَّن في ذاكرة السيرفر
+//      ويُعاد لكل الطلاب حتى تنتهي مدة الكاش.
+//
+// 🔒 الأمان: فحص الصلاحية (checkUserAccess) يتم قبل الكاش في كل طلب، فالكاش
+//    لا يعطي الرابط إلا لمن اجتاز فحص الاشتراك. والتوكن غير مربوط بمستخدم أصلاً
+//    (توكن مسار /{videoId}/) فمشاركته بين الطلاب لا تغيّر أي شيء أمنياً.
+//
+// ⏱️ المدد (متغيرات بيئة اختيارية، الافتراضي بين القوسين):
+//   BUNNY_TOKEN_TTL_SEC      (86400 = 24 ساعة)  صلاحية التوكن داخل الرابط عند Bunny
+//   BUNNY_URL_CACHE_TTL_SEC  (43200 = 12 ساعة)  مدة بقاء الرابط في الكاش (0 = إيقاف الكاش)
+//   BUNNY_URL_CACHE_MAX      (5000)             أقصى عدد فيديوهات في الكاش
+//   ⇒ أي طالب ياخد رابط من الكاش يبقى له على الأقل (التوكن − مدة الكاش) = 12 ساعة صلاحية.
+//   مدة الكاش تُقصّ تلقائياً بحيث يبقى دائماً ساعة أمان على الأقل قبل انتهاء التوكن.
+//   DISABLE_AUTH_CACHE=true يوقف هذا الكاش أيضاً (المفتاح الرئيسي للمشروع).
+// ===================================================================
+const BUNNY_URL_SAFETY_MARGIN_SEC = 3600; // أقل صلاحية متبقية مسموحة لرابط مخزّن
+const BUNNY_URL_PARTIAL_TTL_SEC = 60;     // مدة كاش قصيرة لو فشل تحليل الجودات (لا نثبّت نتيجة ناقصة ساعات)
+
+function readSec(name, def) {
+    const raw = process.env[name];
+    if (raw === undefined || raw === null || String(raw).trim() === '') return def;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : def;
+}
+
+function getBunnyUrlConfig() {
+    const tokenTtlSec = Math.max(readSec('BUNNY_TOKEN_TTL_SEC', 24 * 3600), BUNNY_URL_SAFETY_MARGIN_SEC * 2);
+    const wantedCacheTtlSec = readSec('BUNNY_URL_CACHE_TTL_SEC', 12 * 3600);
+    const cacheTtlSec = Math.min(wantedCacheTtlSec, tokenTtlSec - BUNNY_URL_SAFETY_MARGIN_SEC);
+    return {
+        tokenTtlSec,
+        cacheTtlSec,
+        max: Math.max(1, readSec('BUNNY_URL_CACHE_MAX', 5000)),
+    };
+}
+
+function getBunnyUrlCache(max, tokenTtlSec) {
+    const state = getGlobalState(); // globalThis => مشترك بين كل الـ routes وينجو من الـ hot reload
+    if (!state.caches.bunnyPlayback) {
+        // الـ TTL هنا حد أقصى فقط؛ مدة كل عنصر الفعلية محفوظة في cacheUntil
+        state.caches.bunnyPlayback = new TtlLruCache({ max, ttlMs: tokenTtlSec * 1000 });
+    }
+    return state.caches.bunnyPlayback;
+}
+
+// ينسخ النتيجة حتى لا يعدّل أي طلب على الكائن المخزّن في الكاش
+function clonePlayback(p) {
+    return {
+        url: p.url,
+        availableQualities: (p.availableQualities || []).map((q) => ({ ...q })),
+    };
+}
+
+// يولّد رابط Bunny موقّع جديد ويحلل الجودات (طلب واحد لـ Bunny)
+async function generateBunnyPlayback(bVideoId, tokenTtlSec, log, errLog, videoInfo) {
+    // ✅ جلب البيانات الحساسة من متغيرات البيئة فقط
+    const streamDomain = process.env.BUNNY_STREAM_DOMAIN;
+    const pullZoneKey = process.env.BUNNY_PULL_ZONE_KEY;
+
+    // التحقق من وجود المتغيرات لتجنب الأخطاء
+    if (!streamDomain || !pullZoneKey) {
+        throw new Error("Missing BunnyCDN environment variables (BUNNY_STREAM_DOMAIN or BUNNY_PULL_ZONE_KEY)");
+    }
+
+    // الخوارزمية المطابقة لبايثون
+    const expires = Math.floor(Date.now() / 1000) + tokenTtlSec;
+    const tokenPath = `/${bVideoId}/`;
+
+    const hashableString = `${pullZoneKey}${tokenPath}${expires}token_path=${tokenPath}`;
+
+    const hash = crypto.createHash('sha256').update(hashableString, 'utf-8').digest();
+    let token = hash.toString('base64');
+    token = token.replace(/\n/g, '').replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+
+    const encodedPath = encodeURIComponent(tokenPath);
+    const fileName = "playlist.m3u8";
+
+    const bunnyMasterUrl = `https://${streamDomain}/bcdn_token=${token}&expires=${expires}&token_path=${encodedPath}${tokenPath}${fileName}`;
+    log("✅ Bunny Stream Master URL Generated Successfully!");
+
+    // نحلل master playlist هنا في السيرفر ونستخرج الجودات المختلفة
+    const availableQualities = await extractBunnyQualities(bunnyMasterUrl, log, errLog, videoInfo);
+
+    // نحتفظ برابط الماستر دائماً (حتى لو فشل التحليل -> رابط واحد فقط)
+    return { url: bunnyMasterUrl, availableQualities };
+}
+
+// يرجّع رابط Bunny من الكاش لو موجود وصالح، وإلا يولّده مرة واحدة ويخزّنه لباقي المستخدمين
+async function getBunnyPlayback(bVideoId, log, errLog, videoInfo) {
+    const cfg = getBunnyUrlConfig();
+    const cacheOn = !isAuthCacheDisabled() && cfg.cacheTtlSec > 0;
+
+    if (!cacheOn) {
+        const fresh = await generateBunnyPlayback(bVideoId, cfg.tokenTtlSec, log, errLog, videoInfo);
+        return clonePlayback(fresh);
+    }
+
+    const cache = getBunnyUrlCache(cfg.max, cfg.tokenTtlSec);
+    const key = String(bVideoId);
+
+    const hit = cache.get(key);
+    if (hit && hit.cacheUntil > Date.now()) {
+        bump('bunny_url_hit');
+        return clonePlayback(hit.playback);
+    }
+
+    bump('bunny_url_miss');
+    // single-flight: لو 100 طالب فتحوا نفس الفيديو في نفس اللحظة => طلب واحد فقط لـ Bunny
+    const playback = await singleFlight(`bunny_url:${key}`, async () => {
+        const fresh = await generateBunnyPlayback(bVideoId, cfg.tokenTtlSec, log, errLog, videoInfo);
+        const ttlSec = fresh.availableQualities.length > 0
+            ? cfg.cacheTtlSec
+            : Math.min(BUNNY_URL_PARTIAL_TTL_SEC, cfg.cacheTtlSec);
+        cache.set(key, { playback: fresh, cacheUntil: Date.now() + ttlSec * 1000 });
+        return fresh;
+    });
+    return clonePlayback(playback);
+}
+
 const handler = async (req, res) => {
     const reqId = Math.random().toString(36).substring(7).toUpperCase();
 
@@ -262,46 +387,10 @@ const errLog = (msg) => console.error(`❌ [ERROR-${reqId}] ${msg}`);
             if (videoData.bunny_video_id) {
                 log("➡️ Trying Primary Server (Bunny Stream)...");
                 try {
-                    const bVideoId = videoData.bunny_video_id;
-
-                    // ✅ جلب البيانات الحساسة من متغيرات البيئة فقط
-                    const streamDomain = process.env.BUNNY_STREAM_DOMAIN;
-                    const pullZoneKey = process.env.BUNNY_PULL_ZONE_KEY;
-
-                    // التحقق من وجود المتغيرات لتجنب الأخطاء
-                    if (!streamDomain || !pullZoneKey) {
-                        throw new Error("Missing BunnyCDN environment variables (BUNNY_STREAM_DOMAIN or BUNNY_PULL_ZONE_KEY)");
-                    }
-
-                    // الخوارزمية المطابقة لبايثون
-                    const expirationHours = 24;
-                    const expires = Math.floor(Date.now() / 1000) + (expirationHours * 3600);
-                    const tokenPath = `/${bVideoId}/`;
-
-                    const hashableString = `${pullZoneKey}${tokenPath}${expires}token_path=${tokenPath}`;
-
-                    const hash = crypto.createHash('sha256').update(hashableString, 'utf-8').digest();
-                    let token = hash.toString('base64');
-                    token = token.replace(/\n/g, '').replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
-
-                    const encodedPath = encodeURIComponent(tokenPath);
-                    const fileName = "playlist.m3u8";
-
-                    const bunnyMasterUrl = `https://${streamDomain}/bcdn_token=${token}&expires=${expires}&token_path=${encodedPath}${tokenPath}${fileName}`;
-                    log("✅ Bunny Stream Master URL Generated Successfully!");
-
-                    // ✅ [جديد] نحلل master playlist هنا في السيرفر ونستخرج
-                    // الجودات المختلفة، بدل تمرير رابط الماستر فقط للتطبيق.
-                    const bunnyQualities = await extractBunnyQualities(bunnyMasterUrl, log, errLog, videoInfoLog);
-
-                    if (bunnyQualities.length > 0) {
-                        proxyResult.availableQualities = bunnyQualities;
-                        // نحتفظ أيضًا برابط الماستر كـ fallback في حال احتاجه التطبيق
-                        proxyResult.url = bunnyMasterUrl;
-                    } else {
-                        // فشل التحليل (مثلاً الملف لم يكن master playlist) -> رابط واحد فقط
-                        proxyResult.url = bunnyMasterUrl;
-                    }
+                    // ✅ رابط واحد لكل فيديو: من الكاش لو موجود، وإلا يُولَّد مرة واحدة ويُخزَّن
+                    const bunnyPlayback = await getBunnyPlayback(videoData.bunny_video_id, log, errLog, videoInfoLog);
+                    proxyResult.url = bunnyPlayback.url;
+                    proxyResult.availableQualities = bunnyPlayback.availableQualities;
                 } catch (bunnyErr) {
                     errLog(`⚠️ Bunny Stream Generation Failed: ${bunnyErr.message}`);
                 }
