@@ -5,7 +5,7 @@ import { consumeVerifyToken } from '../../../lib/auth/otpHelper';
 import { verifyClientAttestation, ATTESTATION_FAILED_MESSAGE } from '../../../lib/auth/clientAttestation'; // 🆕 App Check / هواوي / القائمة البيضاء
 import { invalidateUserCaches } from '../../../lib/access/accessCache'; // 🗄️ إبطال الكاش (cacheConfig.js)
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+import { normalizeEmail, EMAIL_REGEX } from '../../../lib/auth/emailNormalize';
 
 export default async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ success: false, message: 'Method Not Allowed' });
@@ -17,7 +17,7 @@ export default async (req, res) => {
 
   let { email, verifyToken, newPassword } = req.body;
 
-  if (!email || !EMAIL_REGEX.test(email)) {
+  if (!email || !EMAIL_REGEX.test(normalizeEmail(email))) {
     return res.status(400).json({ success: false, message: 'يرجى إدخال بريد إلكتروني صحيح' });
   }
   if (!verifyToken) {
@@ -27,7 +27,7 @@ export default async (req, res) => {
     return res.status(400).json({ success: false, message: 'كلمة المرور يجب أن تكون 6 أحرف على الأقل' });
   }
 
-  const emailToCheck = email.trim().toLowerCase();
+  const emailToCheck = normalizeEmail(email);
 
   try {
     // 🆕 البحث عن الحساب مبكراً: نحتاج user_id لمطابقة القائمة البيضاء، ونتيجته

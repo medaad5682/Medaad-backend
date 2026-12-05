@@ -18,7 +18,7 @@ export default async (req, res) => {
     //    نفس هذا الاستعلام كان سيُنفذ لاحقاً على أي حال، فقط قدّمناه للأمام.
     // 🆕 السماح بتسجيل الدخول عبر اسم المستخدم أو الهاتف أو البريد الإلكتروني
     //    (نفس منطق تحديد الحساب المستخدم في send-otp.js لصفحة استرجاع كلمة المرور)
-    const normalizedIdentifier = (identifier || '').toString().trim();
+    const normalizedIdentifier = (identifier || '').toString().replace(/[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g, '').trim();
     const identifierForEmail = normalizedIdentifier.toLowerCase().replace(/[(),]/g, '');
     const identifierSafe = normalizedIdentifier.replace(/[(),]/g, '');
 

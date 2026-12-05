@@ -4,7 +4,7 @@ import { consumeVerifyToken } from '../../../lib/auth/otpHelper';
 import { verifyClientAttestation, ATTESTATION_FAILED_MESSAGE } from '../../../lib/auth/clientAttestation'; // 🆕 App Check / هواوي / القائمة البيضاء
 import { applyAutoEnrollToUser } from '../../../lib/access/autoEnrollHelper'; // 🎁 التفعيل التلقائي للحسابات الجديدة
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+import { normalizeEmail, EMAIL_REGEX } from '../../../lib/auth/emailNormalize';
 
 export default async (req, res) => {
   // السماح فقط بطلبات POST
@@ -52,13 +52,13 @@ export default async (req, res) => {
   let emailToSave = null;
 
   if (isEmailFlow) {
-    if (!EMAIL_REGEX.test(email)) {
+    if (!EMAIL_REGEX.test(normalizeEmail(email))) {
       return res.status(400).json({ success: false, message: 'يرجى إدخال بريد إلكتروني صحيح' });
     }
     if (!verifyToken) {
       return res.status(400).json({ success: false, message: 'يجب التحقق من البريد الإلكتروني أولاً' });
     }
-    emailToSave = email.trim().toLowerCase();
+    emailToSave = normalizeEmail(email);
   }
 
   // 3. التحقق من الصيغ

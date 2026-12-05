@@ -3,7 +3,7 @@ import { supabase } from '../../../lib/core/supabaseClient';
 import { requestOtp, maskEmail } from '../../../lib/auth/otpHelper';
 import { verifyClientAttestation, softUserIdFromRequest, ATTESTATION_FAILED_MESSAGE } from '../../../lib/auth/clientAttestation'; // 🆕 App Check / هواوي / القائمة البيضاء
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+import { normalizeEmail, EMAIL_REGEX } from '../../../lib/auth/emailNormalize';
 const USERNAME_REGEX = /^[a-zA-Z0-9]+$/;
 const PHONE_REGEX = /^01[0-9]{9}$/;
 const ALLOWED_PURPOSES = ['signup', 'reset_password', 'change_email'];
@@ -45,7 +45,9 @@ export default async (req, res) => {
     // email on file, masked, so the client knows where to check).
     // ============================================================
     if (purpose === 'reset_password') {
-      const rawIdentifier = (identifier ?? username ?? phone ?? email ?? '').toString().trim();
+      const rawIdentifierBase = (identifier ?? username ?? phone ?? email ?? '').toString().trim();
+      const rawIdentifierEmail = normalizeEmail(rawIdentifierBase);
+      const rawIdentifier = EMAIL_REGEX.test(rawIdentifierEmail) ? rawIdentifierEmail : rawIdentifierBase;
 
       if (!rawIdentifier) {
         return res.status(400).json({ success: false, message: 'يرجى إدخال اسم المستخدم أو رقم الهاتف أو البريد الإلكتروني' });
@@ -102,10 +104,10 @@ export default async (req, res) => {
     // signup / change_email: unchanged — these always operate on an
     // explicit email address supplied by the client.
     // ============================================================
+    email = normalizeEmail(email);
     if (!email || !EMAIL_REGEX.test(email)) {
       return res.status(400).json({ success: false, message: 'يرجى إدخال بريد إلكتروني صحيح' });
     }
-    email = email.trim().toLowerCase();
 
     if (purpose === 'signup') {
       // 🆕 التحقق من توفر اسم المستخدم ورقم الهاتف *قبل* إرسال الرمز، حتى لا

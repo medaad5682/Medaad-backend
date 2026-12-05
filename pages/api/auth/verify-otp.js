@@ -1,5 +1,6 @@
 // pages/api/auth/verify-otp.js
 import { verifyOtp } from '../../../lib/auth/otpHelper';
+import { normalizeEmail } from '../../../lib/auth/emailNormalize';
 import { supabase } from '../../../lib/core/supabaseClient';
 import { verifyClientAttestation, softUserIdFromRequest, ATTESTATION_FAILED_MESSAGE } from '../../../lib/auth/clientAttestation'; // 🆕 App Check / هواوي / القائمة البيضاء
 
@@ -19,7 +20,7 @@ export default async (req, res) => {
   if (!email || !code) {
     return res.status(400).json({ success: false, message: 'البريد الإلكتروني والرمز مطلوبان' });
   }
-  email = email.trim().toLowerCase();
+  email = normalizeEmail(email);
 
   try {
     // 🆕 إثبات أن الطلب من تطبيقنا الأصلي. للقائمة البيضاء: في reset_password نطابق
