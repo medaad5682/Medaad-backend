@@ -129,10 +129,11 @@ const handler = async (req, res) => {
     // ✅✅ سيناريو 2: المحاولة الحقيقية الأساسية
     // =========================================================
     
-    // 4. جلب بيانات المحاولة للتحقق من الملكية
+    // 4. جلب بيانات المحاولة للتحقق من الملكية + إعدادات الامتحان
+    //    (نسخة تخزين الإجابات answers_storage_version + essay_auto_reveal)
     const { data: attemptData, error: fetchError } = await supabase
         .from('user_attempts')
-        .select('exam_id, user_id, status, student_name_input')
+        .select('exam_id, user_id, status, student_name_input, exams ( answers_storage_version, essay_auto_reveal )')
         .eq('id', attemptId)
         .single();
 
@@ -150,6 +151,12 @@ const handler = async (req, res) => {
     }
 
     const realExamId = attemptData.exam_id;
+    const examSettings = attemptData.exams || {};
+    // ✅ نسخة تخزين الإجابات: 2 = JSON واحد على المحاولة نفسها (الامتحانات الجديدة فقط،
+    //    بتتحدد تلقائياً من DEFAULT العمود وقت إنشاء الامتحان). أي قيمة تانية (أو غائبة) = السلوك القديم.
+    const usesJsonbAnswers = examSettings.answers_storage_version === 2;
+    // ✅ هل هذا الامتحان مفعّل عليه "إظهار الإجابة النموذجية تلقائياً" للمقالي بدل التصحيح اليدوي؟
+    const essayAutoReveal = examSettings.essay_auto_reveal === true;
 
     // 6. جلب أسئلة الامتحان (شاملة نوع السؤال والدرجة العظمى)
     const { data: questions } = await supabase
@@ -162,7 +169,12 @@ const handler = async (req, res) => {
     const essayQuestions = (questions || []).filter(q => q.question_type === 'essay');
     const total = mcqQuestions.length; // الإجمالي المعروض فوراً يعتمد على الأسئلة الاختيارية فقط
     const hasEssayQuestions = essayQuestions.length > 0;
+
+    // ✅ نبني تمثيل الإجابات بالشكلين بالتوازي، ونستخدم واحد بس فعلياً حسب usesJsonbAnswers:
+    //    - answersToInsert: الشكل القديم (صف منفصل لكل إجابة في user_answers) للامتحانات القديمة
+    //    - answersJsonb: كائن JSON واحد (مفتاحه question_id) يتخزن جوه عمود user_attempts.answers_data
     let answersToInsert = [];
+    let answersJsonb = {};
 
     // 7. تصحيح الأسئلة الاختيارية تلقائياً
     mcqQuestions.forEach(q => {
@@ -176,31 +188,50 @@ const handler = async (req, res) => {
       }
 
       if (userSelectedOptionId) {
-          answersToInsert.push({
-              attempt_id: attemptId,
-              question_id: q.id,
-              selected_option_id: userSelectedOptionId,
-              is_correct: isCorrect
-          });
+          if (usesJsonbAnswers) {
+              // 💾 شكل مضغوط عمداً (بدون حقل type): نوع السؤال معروف من جدول questions،
+              //    وكل بايت هنا بيتضرب في (عدد الأسئلة × عدد الطلاب)
+              answersJsonb[q.id] = {
+                  selected_option_id: userSelectedOptionId,
+                  is_correct: isCorrect
+              };
+          } else {
+              answersToInsert.push({
+                  attempt_id: attemptId,
+                  question_id: q.id,
+                  selected_option_id: userSelectedOptionId,
+                  is_correct: isCorrect
+              });
+          }
       }
     });
 
-    // ✅ 7.ب. حفظ إجابات الأسئلة المقالية كنص خام بانتظار تصحيح المعلم اليدوي
+    // ✅ 7.ب. حفظ إجابات الأسئلة المقالية كنص خام
+    //    (بانتظار تصحيح المعلم اليدوي، إلا لو essayAutoReveal مفعّل على هذا الامتحان)
     essayQuestions.forEach(q => {
       const textAnswer = answers[q.id];
       if (textAnswer !== undefined && textAnswer !== null && String(textAnswer).trim() !== '') {
-          answersToInsert.push({
-              attempt_id: attemptId,
-              question_id: q.id,
-              text_answer: String(textAnswer),
-              earned_score: null, // لم يتم تصحيحه يدوياً بعد
-              is_correct: null
-          });
+          if (usesJsonbAnswers) {
+              answersJsonb[q.id] = {
+                  text_answer: String(textAnswer),
+                  earned_score: null // لم يُصحح يدوياً بعد (ولن يُصحح إطلاقاً لو essayAutoReveal مفعّل)
+              };
+          } else {
+              answersToInsert.push({
+                  attempt_id: attemptId,
+                  question_id: q.id,
+                  text_answer: String(textAnswer),
+                  earned_score: null,
+                  is_correct: null
+              });
+          }
       }
     });
 
-    // 8. حفظ الإجابات التفصيلية في جدول user_answers
-    if (answersToInsert.length > 0) {
+    // 8. حفظ الإجابات التفصيلية
+    //    - الامتحانات الجديدة (jsonb): هتتحفظ جوه نفس تحديث user_attempts تحت، مفيش إدخال منفصل هنا
+    //    - الامتحانات القديمة: نفس السلوك الأصلي تماماً (INSERT في user_answers)
+    if (!usesJsonbAnswers && answersToInsert.length > 0) {
         const { error: ansError } = await supabase
             .from('user_answers')
             .insert(answersToInsert);
@@ -211,35 +242,44 @@ const handler = async (req, res) => {
     // ✅ حساب النسبة المئوية المبدئية (تعتمد فقط على الأسئلة الاختيارية المصححة تلقائياً)
     const percentage = total > 0 ? Math.round((score / total) * 100) : 0;
 
-    if (hasEssayQuestions) {
-        // ✅ في حال وجود أسئلة مقالية: الامتحان ينتظر تصحيح المعلم اليدوي قبل نشر النتيجة النهائية
-        const { error: updateError } = await supabase
-          .from('user_attempts')
-          .update({
-            score: score,           // درجة مبدئية للأسئلة الاختيارية فقط
-            percentage: percentage,  // نسبة مبدئية، ستُعاد حسابها بعد التصحيح اليدوي
-            status: 'pending_grading',
-            is_published: false,
-            completed_at: new Date().toISOString()
-          })
-          .eq('id', attemptId);
+    // ✅ هل الامتحان محتاج فعلاً ينتظر تصحيح يدوي من المعلم؟
+    //    - لأ لو مفيش أسئلة مقالية أصلاً
+    //    - لأ برضو لو فيه مقالي لكن essayAutoReveal مفعّل (بيتنشر فوراً للمراجعة الذاتية، زي وضع التدريب،
+    //      ودرجة المقالي بتفضل غير محتسبة في الإجمالي)
+    const needsManualGrading = hasEssayQuestions && !essayAutoReveal;
 
-        if (updateError) throw updateError;
+    const attemptUpdatePayload = {
+        score: score,
+        percentage: percentage,
+        status: needsManualGrading ? 'pending_grading' : 'completed',
+        is_published: !needsManualGrading,
+        completed_at: new Date().toISOString()
+    };
+    if (usesJsonbAnswers) {
+        attemptUpdatePayload.answers_data = answersJsonb;
+    }
 
+    const { error: updateError } = await supabase
+      .from('user_attempts')
+      .update(attemptUpdatePayload)
+      .eq('id', attemptId);
+
+    if (updateError) throw updateError;
+
+    // 🔔 إشعار المعلم (بس لو لسه محتاج يصحح يدوي؛ غير كده إشعار عادي بدرجة الطالب)
+    await notifyTeacherExamSubmission({
+      attemptId,
+      examId: realExamId,
+      studentUserId: userId,
+      studentNameInput: attemptData.student_name_input,
+      needsGrading: needsManualGrading,
+      score,
+      total,
+      percentage
+    });
+
+    if (needsManualGrading) {
         console.log(`${apiName} ✅ Exam submitted, pending manual grading. Auto score: ${score}/${total}`);
-
-        // 🔔 إشعار المعلم: ورقة جديدة بانتظار التصحيح (المادة / الكورس / اسم الامتحان)
-        await notifyTeacherExamSubmission({
-          attemptId,
-          examId: realExamId,
-          studentUserId: userId,
-          studentNameInput: attemptData.student_name_input,
-          needsGrading: true,
-          score,
-          total,
-          percentage
-        });
-
         return res.status(200).json({
           success: true,
           pending_grading: true,
@@ -248,33 +288,7 @@ const handler = async (req, res) => {
         });
     }
 
-    // 9. لا توجد أسئلة مقالية: تحديث حالة المحاولة بالدرجة النهائية مباشرة كالمعتاد
-    const { error: updateError } = await supabase
-      .from('user_attempts')
-      .update({
-        score: score,
-        percentage: percentage,
-        status: 'completed',
-        is_published: true,
-        completed_at: new Date().toISOString()
-      })
-      .eq('id', attemptId);
-
-    if (updateError) throw updateError;
-
-    console.log(`${apiName} ✅ Real Exam submitted. Score: ${score}/${total}`);
-
-    // 🔔 إشعار المعلم: طالب جديد حلّ الامتحان (اختياري فقط) مع درجته
-    await notifyTeacherExamSubmission({
-      attemptId,
-      examId: realExamId,
-      studentUserId: userId,
-      studentNameInput: attemptData.student_name_input,
-      needsGrading: false,
-      score,
-      total,
-      percentage
-    });
+    console.log(`${apiName} ✅ Real Exam submitted. Score: ${score}/${total}${hasEssayQuestions ? ' (essay self-review only, not graded/counted)' : ''}`);
 
     return res.status(200).json({
       success: true,

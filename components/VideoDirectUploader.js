@@ -6,6 +6,7 @@
 
 import { useRef, useState } from 'react';
 import { useBunnyDirectUpload } from '../hooks/useBunnyDirectUpload';
+import { IcoVideo, IcoPlay } from './Icons';
 
 const STATUS_LABELS = {
   idle:         '',
@@ -13,8 +14,8 @@ const STATUS_LABELS = {
   uploading:    'جاري رفع الفيديو مباشرة إلى Bunny...',
   confirming:   'جاري حفظ البيانات...',
   reconnecting: 'انقطع الاتصال، جاري إعادة المحاولة تلقائياً...',
-  done:         '✅ تم رفع الفيديو بنجاح',
-  error:        '❌ حدث خطأ أو انقطع الاتصال',
+  done:         'تم رفع الفيديو بنجاح',
+  error:        'حدث خطأ أو انقطع الاتصال',
   cancelled:    'تم إلغاء الرفع',
 };
 
@@ -80,7 +81,7 @@ export default function VideoDirectUploader({
             onClick={() => fileInputRef.current?.click()}
             className="btn-upload"
           >
-            📹 رفع فيديو
+            <IcoVideo /> رفع فيديو
           </button>
         </>
       )}
@@ -130,7 +131,7 @@ export default function VideoDirectUploader({
           <div style={{ display: 'flex', gap: '10px', marginTop: '15px', justifyContent: 'center' }}>
             {/* ✅ زر الاستكمال الجديد: يستدعي الكائن الحالي ويكمل من حيث توقف مباشرة */}
             <button onClick={resume} className="btn-upload">
-              ▶️ استكمال الرفع
+              <IcoPlay size="0.9em" fill="currentColor" /> استكمال الرفع
             </button>
             
             {/* ✅ زر الإلغاء: يمرر الملف الفعلي لتنظيف الـ localStorage وإنهاء الجلسة المعلقة */}

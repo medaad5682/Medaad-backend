@@ -24,7 +24,16 @@
 //       teacherId must already be a member of the team. The new leader's
 //       billing_method is switched to 'course_price' (per product decision:
 //       a leader's report is always calculated with the course-price
-//       method today).
+//       method today). Changes the PRIMARY leader only; if the chosen
+//       teacher was a co-leader he is removed from teacher_team_leaders
+//       (no duplicates). The old primary leader becomes a normal member.
+//   { action: 'add_co_leader', teamId, teacherId }
+//       Adds an ADDITIONAL leader (teacher_team_leaders). Same abilities as
+//       the primary leader. Must already be a member, must not be the
+//       primary leader. billing_method -> 'course_price'.
+//   { action: 'remove_co_leader', teamId, teacherId }
+//       Demotes a co-leader back to a normal member (stays in the team).
+//   remove_teacher is blocked for co-leaders as well as the primary leader.
 // ============================================================
 
 import { supabase } from '../../../../lib/core/supabaseClient';
@@ -68,15 +77,33 @@ async function handleGet(req, res) {
       packagesCountByTeam.set(p.team_id, (packagesCountByTeam.get(p.team_id) || 0) + 1);
     }
 
+    // co-leaders (table may not exist yet if the migration wasn't run)
+    const coLeadersByTeam = new Map();
+    if (teamIds.length) {
+      const { data: coRows, error: coError } = await supabase
+        .from('teacher_team_leaders')
+        .select('team_id, teacher_id')
+        .in('team_id', teamIds);
+      if (!coError) {
+        for (const r of coRows || []) {
+          if (!coLeadersByTeam.has(r.team_id)) coLeadersByTeam.set(r.team_id, []);
+          coLeadersByTeam.get(r.team_id).push(r.teacher_id);
+        }
+      }
+    }
+
     const structured = (teams || []).map(team => {
       const members = (allTeachers || []).filter(t => t.team_id === team.id);
       const leader = members.find(t => String(t.id) === String(team.leader_teacher_id));
+      const coLeaderIds = (coLeadersByTeam.get(team.id) || []).filter(id => members.some(m => String(m.id) === String(id)));
       return {
         id: team.id,
         name: team.name,
         created_at: team.created_at,
         leader_teacher_id: team.leader_teacher_id,
         leader_name: leader ? leader.name : null,
+        co_leader_ids: coLeaderIds,
+        co_leader_names: members.filter(m => coLeaderIds.some(id => String(id) === String(m.id))).map(m => m.name),
         members: members.map(m => ({ id: m.id, name: m.name, billing_method: m.billing_method })),
         packages_count: packagesCountByTeam.get(team.id) || 0,
       };
@@ -106,6 +133,8 @@ async function handlePost(req, res) {
     if (action === 'add_teacher') return await addTeacher(req, res);
     if (action === 'remove_teacher') return await removeTeacher(req, res);
     if (action === 'set_leader') return await setLeader(req, res);
+    if (action === 'add_co_leader') return await addCoLeader(req, res);
+    if (action === 'remove_co_leader') return await removeCoLeader(req, res);
     return res.status(400).json({ error: 'إجراء غير معروف (action)' });
   } catch (error) {
     console.error('❌ [dashboard/super/teams][POST]', error.message);
@@ -245,6 +274,16 @@ async function removeTeacher(req, res) {
     return res.status(400).json({ error: 'لا يمكن إزالة قائد الفريق. يجب تعيين قائد آخر أولاً.' });
   }
 
+  const { data: coLeaderRow } = await supabase
+    .from('teacher_team_leaders')
+    .select('teacher_id')
+    .eq('team_id', teamId)
+    .eq('teacher_id', teacherId)
+    .maybeSingle();
+  if (coLeaderRow) {
+    return res.status(400).json({ error: 'هذا المدرس قائد مشارك. أزل صفة القيادة عنه أولاً ثم احذفه من الفريق.' });
+  }
+
   const { error: updateError } = await supabase
     .from('teachers')
     .update({ team_id: null })
@@ -286,5 +325,88 @@ async function setLeader(req, res) {
     .eq('id', teacherId);
   if (billingError) throw billingError;
 
+  // لو كان قائداً مشاركاً، نشيله من جدول القادة المشاركين عشان ميتكررش
+  // (تجاهل الخطأ لو الجدول لسه مش موجود).
+  await supabase
+    .from('teacher_team_leaders')
+    .delete()
+    .eq('team_id', teamId)
+    .eq('teacher_id', teacherId);
+
   return res.status(200).json({ success: true, team });
+}
+
+async function addCoLeader(req, res) {
+  const { teamId, teacherId } = req.body || {};
+  if (!teamId || !teacherId) return res.status(400).json({ error: 'teamId و teacherId مطلوبان' });
+
+  const { data: team, error: teamError } = await supabase
+    .from('teacher_teams')
+    .select('id, leader_teacher_id')
+    .eq('id', teamId)
+    .maybeSingle();
+  if (teamError) throw teamError;
+  if (!team) return res.status(404).json({ error: 'الفريق غير موجود' });
+
+  if (String(team.leader_teacher_id) === String(teacherId)) {
+    return res.status(400).json({ error: 'هذا المدرس هو القائد الأساسي بالفعل' });
+  }
+
+  const { data: teacher, error: teacherError } = await supabase
+    .from('teachers')
+    .select('id, team_id')
+    .eq('id', teacherId)
+    .maybeSingle();
+  if (teacherError) throw teacherError;
+  if (!teacher) return res.status(404).json({ error: 'المدرس غير موجود' });
+  if (String(teacher.team_id) !== String(teamId)) {
+    return res.status(400).json({ error: 'يجب أن يكون المدرس عضواً في الفريق أولاً' });
+  }
+
+  const { data: existing, error: existingError } = await supabase
+    .from('teacher_team_leaders')
+    .select('teacher_id')
+    .eq('team_id', teamId)
+    .eq('teacher_id', teacherId)
+    .maybeSingle();
+  if (existingError) {
+    return res.status(500).json({ error: 'جدول القادة المشاركين غير موجود. شغّل ملف الـ SQL الخاص بالقادة المشاركين أولاً.' });
+  }
+  if (existing) return res.status(400).json({ error: 'هذا المدرس قائد مشارك بالفعل' });
+
+  const { error: insertError } = await supabase
+    .from('teacher_team_leaders')
+    .insert({ team_id: teamId, teacher_id: teacherId });
+  if (insertError) throw insertError;
+
+  // حساب الباقات في teacherBillingHelper موجود في فرع course_price فقط،
+  // فلازم القائد المشارك يتحوّل لنفس الطريقة (زي القائد الأساسي).
+  const { error: billingError } = await supabase
+    .from('teachers')
+    .update({ billing_method: 'course_price' })
+    .eq('id', teacherId);
+  if (billingError) {
+    // تراجع: لا نترك قائداً مشاركاً بطريقة حساب غير مناسبة
+    await supabase.from('teacher_team_leaders').delete().eq('team_id', teamId).eq('teacher_id', teacherId);
+    throw billingError;
+  }
+
+  return res.status(200).json({ success: true });
+}
+
+async function removeCoLeader(req, res) {
+  const { teamId, teacherId } = req.body || {};
+  if (!teamId || !teacherId) return res.status(400).json({ error: 'teamId و teacherId مطلوبان' });
+
+  const { data, error } = await supabase
+    .from('teacher_team_leaders')
+    .delete()
+    .eq('team_id', teamId)
+    .eq('teacher_id', teacherId)
+    .select('teacher_id');
+  if (error) throw error;
+  if (!data || data.length === 0) return res.status(404).json({ error: 'هذا المدرس ليس قائداً مشاركاً في الفريق' });
+
+  // يفضل عضو عادي في الفريق، وطريقة حسابه المالية بتفضل زي ما هي (الأدمن يغيّرها من صفحة المدرسين).
+  return res.status(200).json({ success: true });
 }

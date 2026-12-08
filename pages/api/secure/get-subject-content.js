@@ -4,6 +4,7 @@ import { parsePlayerSettings, defaultPlayerSettings } from '../../../lib/content
 import { checkSubjectAccess } from '../../../lib/access/accessCache'; // 🗄️ فحص الصلاحية المشترك (⏳ يراعي انتهاء الصلاحية — Feature B)
 import { getSetting } from '../../../lib/cache/appSettingsCache'; // ⚙️ كاش الإعدادات (التحكم: cacheConfig.js)
 import { withRateLimit } from '../../../lib/core/withRateLimit'; // 🚦 Rate limit per user (lib/core/rateLimitPolicies.js)
+import { resolveWatermark } from '../../../lib/content/watermarkHelper'; // 💧 العلامة المائية (المادة ← الكورس ← الافتراضي)
 
 const handler = async (req, res) => {
   if (req.method !== 'GET') return res.status(405).json({ message: 'Method Not Allowed' });
@@ -44,8 +45,8 @@ const handler = async (req, res) => {
     const { data: subjectData, error: contentError } = await supabase
       .from('subjects')
       .select(`
-        id, title, course_id,
-        courses ( id, title, teacher_id ),
+        id, title, course_id, watermark_settings,
+        courses ( id, title, teacher_id, watermark_settings ),
         chapters (
           id, title, sort_order, folder_name,
           videos (id, title, sort_order, youtube_video_id, duration, encoding_status, bunny_video_id), 
@@ -113,6 +114,11 @@ const handler = async (req, res) => {
       
       // ✅ إرفاق الإعدادات التي تم جلبها من القاعدة لتذهب لتطبيق فلاتر
       player_settings: playerSettings,
+
+      // 💧 إعداد العلامة المائية النهائي (فيديو + PDF) بعد تطبيق الوراثة:
+      //    المادة ← الكورس ← الافتراضي. التطبيق يحفظ آخر نسخة منه محلياً
+      //    ليستخدمها في التشغيل الأوفلاين.
+      watermark: resolveWatermark(subjectData.courses, subjectData),
       
       chapters: safeChapters
         .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))

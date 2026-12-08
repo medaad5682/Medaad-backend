@@ -1,5 +1,6 @@
 import { supabase } from '../../../../lib/core/supabaseClient';
 import { requireTeacherOrAdmin } from '../../../../lib/auth/dashboardHelper';
+import { getExamQuestionStats } from '../../../../lib/cache/examStatsCache';
 
 export default async (req, res) => {
   try {
@@ -15,7 +16,7 @@ export default async (req, res) => {
     // 2. التحقق من الملكية
     const { data: exam, error: examError } = await supabase
       .from('exams')
-      .select('id, title, teacher_id')
+      .select('id, title, teacher_id, essay_auto_reveal')
       .eq('id', examId)
       .single();
 
@@ -26,55 +27,16 @@ export default async (req, res) => {
     }
 
     // ========================================================
-    // ✅ 3. جلب إحصائيات الأسئلة (من الـ View الأول)
+    // ⚡ 3. إحصائيات الأسئلة + الاختيارات + الصور — استدعاء RPC واحد (بدل 3 استعلامات)
+    //    الحساب كله جوه الداتابيز ومفلتر على الامتحان ده بس، ويدعم الإجابات
+    //    الجديدة (JSONB) والقديمة (user_answers) معاً، مع كاش قصير (examStatsCache).
     // ========================================================
-    const { data: questionStatsData, error: qStatsError } = await supabase
-      .from('exam_question_stats')
-      .select('*')
-      .eq('exam_id', examId);
-
-    if (qStatsError) {
-        console.warn("⚠️ لم يتم العثور على View إحصائيات الأسئلة.", qStatsError.message);
+    let formattedQuestionStats = [];
+    try {
+        formattedQuestionStats = await getExamQuestionStats(examId);
+    } catch (statsErr) {
+        console.warn("⚠️ فشل جلب إحصائيات الأسئلة (RPC get_exam_question_stats). هل نفّذت ملف الـ migration؟", statsErr.message);
     }
-
-    // ========================================================
-    // ✅ 4. جلب صور الأسئلة لدمجها مع الإحصائيات
-    // ========================================================
-    const { data: questionsImages } = await supabase
-      .from('questions')
-      .select('id, image_file_id')
-      .eq('exam_id', examId);
-
-    const imagesMap = {};
-    questionsImages?.forEach(q => {
-        imagesMap[q.id] = q.image_file_id;
-    });
-
-    // ========================================================
-    // ✅ 5. جلب إحصائيات الاختيارات (من الـ View الثاني) ودمجها
-    // ========================================================
-    let optionStatsData = [];
-    if (questionStatsData && questionStatsData.length > 0) {
-        const questionIds = questionStatsData.map(q => q.question_id);
-        
-        const { data: optData, error: optError } = await supabase
-            .from('exam_option_stats')
-            .select('*')
-            .in('question_id', questionIds);
-            
-        if (optError) {
-             console.warn("⚠️ لم يتم العثور على View إحصائيات الاختيارات.", optError.message);
-        } else {
-             optionStatsData = optData || [];
-        }
-    }
-
-    // دمج الاختيارات والصور داخل كل سؤال لتسهيل العرض في الواجهة
-    const formattedQuestionStats = (questionStatsData || []).map(q => ({
-        ...q,
-        image_file_id: imagesMap[q.question_id] || null, // ✅ إرفاق الصورة
-        options: optionStatsData.filter(opt => opt.question_id === q.question_id)
-    }));
 
     // ========================================================
     // 6. جلب محاولات الطلاب المكتملة (مع إضافة id كممثل لـ attempt_id)
@@ -164,6 +126,7 @@ export default async (req, res) => {
     // 9. إرسال الرد النهائي (شاملاً الإحصائيات الجديدة المدمجة)
     return res.status(200).json({
       examTitle: exam.title,
+      essayAutoReveal: exam.essay_auto_reveal === true, // ✅ هل المقالي في هذا الامتحان بيتصحح يدوي ولا بيتعرض النموذج تلقائياً
       averageScore: averageScore,        
       averagePercentage: averagePercentage, 
       totalAttempts: totalAttempts,

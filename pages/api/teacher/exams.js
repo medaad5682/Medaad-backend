@@ -81,7 +81,8 @@ export default async (req, res) => {
         randomizeQuestions, 
         randomizeOptions,
         allow_retake,   // ✅ خيار السماح بالتدريب
-        notifyStudents  // ✅ خيار التنبيه بالإشعارات
+        notifyStudents,  // ✅ خيار التنبيه بالإشعارات
+        essay_auto_reveal // ✅ إظهار الإجابة النموذجية تلقائياً للأسئلة المقالية (بدون تصحيح يدوي)
       } = examData;
 
       try {
@@ -159,6 +160,7 @@ export default async (req, res) => {
                 randomize_questions: randomizeQuestions || false,
                 randomize_options: randomizeOptions || false,
                 allow_retake: allow_retake || false,
+                essay_auto_reveal: essay_auto_reveal === true,
                 // 🔔 العلَم الذي يقرأه الكرون لمعرفة من يحتاج إرسال إشعار
                 notify_students: wantsNotify
             }).select().single();
@@ -212,6 +214,8 @@ export default async (req, res) => {
                 randomize_questions: randomizeQuestions || false,
                 randomize_options: randomizeOptions || false,
                 allow_retake: allow_retake || false,
+                // ✅ لا نلمس العمود لو العميل ما أرسلهوش (تطبيق المعلم القديم مثلاً)، حتى لا نصفّر إعداد المعلم بالغلط
+                ...(essay_auto_reveal !== undefined ? { essay_auto_reveal: essay_auto_reveal === true } : {}),
                 notify_students: wantsNotify // ← نُعيد ضبط العلَم عند كل تعديل
             })
             .eq('id', targetExamId)

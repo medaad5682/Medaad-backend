@@ -1,4 +1,5 @@
 import TeacherLayout from '../../../components/TeacherLayout';
+import { IcoEye, IcoBarChart, IcoBook } from '../../../components/Icons';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
@@ -170,7 +171,7 @@ export default function TeacherDashboard() {
         {/* ── PAGE HEADER ── */}
         <header className="page-header">
           <div>
-            <h1 className="page-title">👋 مرحباً بك في لوحة القيادة</h1>
+            <h1 className="page-title">مرحباً بك في لوحة القيادة</h1>
             <p className="page-sub">إليك نظرة عامة على أداء المحتوى والطلاب الخاص بك.</p>
           </div>
           <div className="date-badge">
@@ -285,7 +286,7 @@ export default function TeacherDashboard() {
             {/* ── مخطط المشاهدات ونشاط الطلاب لآخر 7 أيام (مخطط واحد مدمج) ── */}
             <div className="panel chart-panel">
               <div className="panel-head">
-                <h3>👁️ المشاهدات ونشاط الطلاب لآخر 7 أيام</h3>
+                <h3><IcoEye /> المشاهدات ونشاط الطلاب لآخر 7 أيام</h3>
               </div>
               <div className="chart-body">
                 {chartLoading ? (
@@ -336,7 +337,7 @@ export default function TeacherDashboard() {
                 {courseDetails.length > 0 && (
                   <div className="panel">
                     <div className="panel-head">
-                      <h3>📊 أداء الكورسات</h3>
+                      <h3><IcoBarChart /> أداء الكورسات</h3>
                     </div>
                     <div className="list-container">
                       {courseDetails.map((c, i) => (
@@ -352,7 +353,7 @@ export default function TeacherDashboard() {
                 {subjectDetails.length > 0 && (
                   <div className="panel">
                     <div className="panel-head">
-                      <h3>📑 أداء المواد</h3>
+                      <h3><IcoBook /> أداء المواد</h3>
                     </div>
                     <div className="list-container">
                       {subjectDetails.map((s, i) => (

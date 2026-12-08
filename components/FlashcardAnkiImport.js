@@ -1,4 +1,5 @@
 import { useState, useRef } from 'react';
+import { IcoPackage, IcoFile, IcoAlert } from './Icons';
 
 // ============================================================
 // 📦 استيراد ملف Anki / AnkiDroid (.apkg) — لوحة المعلم
@@ -95,7 +96,7 @@ export default function FlashcardAnkiImport({ existingCount = 0, maxCards = 500,
     <div className="ai-overlay" onClick={requestClose}>
       <div className="ai-box" onClick={e => e.stopPropagation()}>
         <div className="ai-head">
-          <h3>📦 استيراد من Anki</h3>
+          <h3><IcoPackage /> استيراد من Anki</h3>
           <button type="button" className="ai-x" onClick={requestClose}>✕</button>
         </div>
 
@@ -116,12 +117,12 @@ export default function FlashcardAnkiImport({ existingCount = 0, maxCards = 500,
               <input ref={inputRef} type="file" accept=".apkg" hidden onChange={e => { pick(e.target.files[0]); e.target.value = ''; }} />
               {file ? (
                 <>
-                  <div className="ai-file">📄 {file.name}</div>
+                  <div className="ai-file"><IcoFile /> {file.name}</div>
                   <small>{fmtSize(file.size)} • اضغط لتغيير الملف</small>
                 </>
               ) : (
                 <>
-                  <div className="ai-drop-icon">📦</div>
+                  <div className="ai-drop-icon"><IcoPackage strokeWidth={1.5} /></div>
                   <div>اسحب ملف Anki هنا أو اضغط للاختيار</div>
                   <small>صيغة .apkg — حتى {MAX_APKG_MB} ميجا</small>
                 </>
@@ -140,9 +141,9 @@ export default function FlashcardAnkiImport({ existingCount = 0, maxCards = 500,
                 استبدال كل البطاقات الحالية
               </label>
               {mode === 'replace' && existingCount > 0 && (
-                <div className="ai-warn">⚠️ البطاقات الحالية ستُحذف عند الحفظ، وسيفقد الطلاب تقدّمهم المحلي فيها.</div>
+                <div className="ai-warn"><IcoAlert /> البطاقات الحالية ستُحذف عند الحفظ، وسيفقد الطلاب تقدّمهم المحلي فيها.</div>
               )}
-              {room <= 0 && <div className="ai-warn">⚠️ وصلت للحد الأقصى ({maxCards} بطاقة). اختر «استبدال» أو احذف بعض البطاقات.</div>}
+              {room <= 0 && <div className="ai-warn"><IcoAlert /> وصلت للحد الأقصى ({maxCards} بطاقة). اختر «استبدال» أو احذف بعض البطاقات.</div>}
             </div>
 
             <div className="ai-actions">

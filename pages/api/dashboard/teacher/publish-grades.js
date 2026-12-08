@@ -31,7 +31,7 @@ export default async (req, res) => {
     // ========================================================
     const { data: attempt, error: attemptErr } = await supabase
       .from('user_attempts')
-      .select('id, user_id, exam_id, score, status, exams ( title, teacher_id )')
+      .select('id, user_id, exam_id, score, status, answers_data, exams ( title, teacher_id )')
       .eq('id', attemptId)
       .single();
 
@@ -42,6 +42,10 @@ export default async (req, res) => {
     if (user.role !== 'admin' && String(attempt.exams.teacher_id) !== String(user.teacherId)) {
       return res.status(403).json({ error: 'غير مصرح لك بتصحيح هذا الامتحان' });
     }
+
+    // ✅ الامتحانات الجديدة (answers_storage_version = 2) بتخزن كل الإجابات جوه answers_data
+    //    على صف المحاولة نفسه بدل صفوف منفصلة في user_answers
+    const usesJsonbAnswers = !!attempt.answers_data;
 
     // ========================================================
     // 3. جلب كل أسئلة الامتحان (لحساب الإجمالي الصحيح: اختياري + مقالي)
@@ -73,75 +77,132 @@ export default async (req, res) => {
       }
     }
 
-    // ========================================================
-    // 4. حفظ درجات الأسئلة المقالية في user_answers
-    // ========================================================
-    for (const g of grades) {
-      const { error: upErr } = await supabase
-        .from('user_answers')
-        .update({
-          earned_score: parseFloat(g.earnedScore),
-          is_correct: parseFloat(g.earnedScore) >= (maxScoreMap.get(g.questionId) ?? 1),
-          teacher_feedback: g.feedback || null
-        })
-        .eq('attempt_id', attemptId)
-        .eq('question_id', g.questionId);
+    let finalScore, finalMax, finalPercentage, updatedAnswersJsonb;
 
-      if (upErr) throw upErr;
+    if (usesJsonbAnswers) {
+        // ========================================================
+        // 4-5 (امتحانات jsonb): ندمج الدرجات جوه answers_data في الذاكرة
+        //      ونحسب الدرجة النهائية من نفس الكائن، من غير أي لمسة لجدول
+        //      user_answers (مش مستخدَم أصلاً لهذا الامتحان)
+        // ========================================================
+        updatedAnswersJsonb = { ...(attempt.answers_data || {}) };
+
+        for (const g of grades) {
+            const existing = updatedAnswersJsonb[g.questionId];
+            // نفس سلوك النظام القديم: لو الطالب ما جاوبش على السؤال (مفيش إجابة محفوظة) الدرجة بتتجاهل
+            // (القديم كان UPDATE على صف مش موجود = ما بيحصلش حاجة)
+            if (!existing) continue;
+
+            const earned = parseFloat(g.earnedScore);
+            updatedAnswersJsonb[g.questionId] = {
+                ...existing,
+                earned_score: earned,
+                // ✅ نفس منطق النظام القديم: is_correct = أخد الدرجة الكاملة (بتغذّي إحصائيات الأسئلة)
+                is_correct: earned >= (maxScoreMap.get(g.questionId) ?? 1),
+                teacher_feedback: g.feedback || null
+            };
+        }
+
+        // ✅ نفس قاعدة النظام القديم بالظبط: سؤال مقالي "الطالب ما جاوبش عليه أصلاً"
+        //    (مفيش مفتاحه في answers_data) ما بيمنعش النشر؛ اللي بيمنع النشر بس
+        //    سؤال اتجاوب فعلاً لكن لسه earned_score فاضي (محتاج تصحيح)
+        const ungraded = Array.from(essayQuestionIds).some(qid => {
+            const a = updatedAnswersJsonb[qid];
+            return !!a && (a.earned_score === null || a.earned_score === undefined);
+        });
+        if (ungraded) {
+            return res.status(400).json({ error: 'لا يمكن نشر النتيجة قبل تصحيح جميع الأسئلة المقالية' });
+        }
+
+        const mcqScore = Object.values(updatedAnswersJsonb)
+            .filter(a => a.selected_option_id !== null && a.selected_option_id !== undefined && a.is_correct === true)
+            .length;
+
+        const essayScore = Array.from(essayQuestionIds).reduce((sum, qid) => {
+            const a = updatedAnswersJsonb[qid];
+            return sum + (a ? (parseFloat(a.earned_score) || 0) : 0);
+        }, 0);
+
+        const mcqTotal = allQuestions.filter(q => q.question_type !== 'essay').length;
+        const essayTotal = allQuestions
+          .filter(q => q.question_type === 'essay')
+          .reduce((sum, q) => sum + (parseFloat(q.max_score) || 1), 0);
+
+        finalScore = mcqScore + essayScore;
+        finalMax = mcqTotal + essayTotal;
+        finalPercentage = finalMax > 0 ? Math.round((finalScore / finalMax) * 100) : 0;
+
+    } else {
+        // ========================================================
+        // 4-5 (الامتحانات القديمة): نفس المنطق الأصلي تماماً، صفر تعديل
+        // ========================================================
+        for (const g of grades) {
+          const { error: upErr } = await supabase
+            .from('user_answers')
+            .update({
+              earned_score: parseFloat(g.earnedScore),
+              is_correct: parseFloat(g.earnedScore) >= (maxScoreMap.get(g.questionId) ?? 1),
+              teacher_feedback: g.feedback || null
+            })
+            .eq('attempt_id', attemptId)
+            .eq('question_id', g.questionId);
+
+          if (upErr) throw upErr;
+        }
+
+        const { data: mcqAnswers, error: mcqErr } = await supabase
+          .from('user_answers')
+          .select('question_id, is_correct')
+          .eq('attempt_id', attemptId)
+          .not('selected_option_id', 'is', null);
+
+        if (mcqErr) throw mcqErr;
+
+        const mcqScore = (mcqAnswers || []).filter(a => a.is_correct).length;
+
+        const { data: essayAnswers, error: essayErr } = await supabase
+          .from('user_answers')
+          .select('question_id, earned_score')
+          .eq('attempt_id', attemptId)
+          .in('question_id', Array.from(essayQuestionIds));
+
+        if (essayErr) throw essayErr;
+
+        const ungraded = essayAnswers?.some(a => a.earned_score === null || a.earned_score === undefined);
+        if (ungraded) {
+          return res.status(400).json({ error: 'لا يمكن نشر النتيجة قبل تصحيح جميع الأسئلة المقالية' });
+        }
+
+        const essayScore = (essayAnswers || []).reduce((sum, a) => sum + (parseFloat(a.earned_score) || 0), 0);
+
+        const mcqTotal = allQuestions.filter(q => q.question_type !== 'essay').length;
+        const essayTotal = allQuestions
+          .filter(q => q.question_type === 'essay')
+          .reduce((sum, q) => sum + (parseFloat(q.max_score) || 1), 0);
+
+        finalScore = mcqScore + essayScore;
+        finalMax = mcqTotal + essayTotal;
+        finalPercentage = finalMax > 0 ? Math.round((finalScore / finalMax) * 100) : 0;
     }
-
-    // ========================================================
-    // 5. إعادة حساب الدرجة النهائية الكاملة (اختياري + مقالي)
-    // ========================================================
-    // 5.أ. درجة الأسئلة الاختيارية: نحسبها من user_answers (is_correct = true لكل سؤال mcq)
-    const { data: mcqAnswers, error: mcqErr } = await supabase
-      .from('user_answers')
-      .select('question_id, is_correct')
-      .eq('attempt_id', attemptId)
-      .not('selected_option_id', 'is', null);
-
-    if (mcqErr) throw mcqErr;
-
-    const mcqScore = (mcqAnswers || []).filter(a => a.is_correct).length;
-
-    // 5.ب. درجة الأسئلة المقالية: نجمع كل earned_score المحفوظة لهذه المحاولة
-    const { data: essayAnswers, error: essayErr } = await supabase
-      .from('user_answers')
-      .select('question_id, earned_score')
-      .eq('attempt_id', attemptId)
-      .in('question_id', Array.from(essayQuestionIds));
-
-    if (essayErr) throw essayErr;
-
-    // ✅ التأكد من أن كل الأسئلة المقالية تم تصحيحها قبل النشر
-    const ungraded = essayAnswers?.some(a => a.earned_score === null || a.earned_score === undefined);
-    if (ungraded) {
-      return res.status(400).json({ error: 'لا يمكن نشر النتيجة قبل تصحيح جميع الأسئلة المقالية' });
-    }
-
-    const essayScore = (essayAnswers || []).reduce((sum, a) => sum + (parseFloat(a.earned_score) || 0), 0);
-
-    // 5.ج. الإجمالي: عدد الأسئلة الاختيارية (كل سؤال = درجة واحدة) + مجموع درجات المقالي
-    const mcqTotal = allQuestions.filter(q => q.question_type !== 'essay').length;
-    const essayTotal = allQuestions
-      .filter(q => q.question_type === 'essay')
-      .reduce((sum, q) => sum + (parseFloat(q.max_score) || 1), 0);
-
-    const finalScore = mcqScore + essayScore;
-    const finalMax = mcqTotal + essayTotal;
-    const finalPercentage = finalMax > 0 ? Math.round((finalScore / finalMax) * 100) : 0;
 
     // ========================================================
     // 6. تحديث المحاولة: نشر النتيجة النهائية
+    //    (للامتحانات الجديدة: نفس الاستعلام ده بيحفظ answers_data المدموجة
+    //    كمان دفعة واحدة، بدل تحديث منفصل لكل سؤال مقالي زي القديم)
     // ========================================================
-    const { error: updateErr } = await supabase
-      .from('user_attempts')
-      .update({
+    const attemptUpdatePayload = {
         score: finalScore,
         percentage: finalPercentage,
         status: 'completed',
         is_published: true
-      })
+    };
+    if (usesJsonbAnswers) {
+        attemptUpdatePayload.answers_data = updatedAnswersJsonb;
+    }
+
+    const { error: updateErr } = await supabase
+      .from('user_attempts')
+      .update(attemptUpdatePayload)
       .eq('id', attemptId);
 
     if (updateErr) throw updateErr;

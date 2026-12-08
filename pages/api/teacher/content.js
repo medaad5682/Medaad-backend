@@ -315,6 +315,10 @@ export default async (req, res) => {
 
        // 🔒 حقول يحددها السيرفر فقط (bunny_video_id / encoding_status / teacher_id) لا تُقبل من العميل
        stripServerOnlyFields(type, updates);
+       // 🔒 لو لم يتبقَّ أي حقل قابل للتعديل بعد التنظيف ⇒ لا نرسل update فارغاً لقاعدة البيانات
+       if (Object.keys(updates).length === 0) {
+           return res.status(400).json({ error: 'لا توجد حقول قابلة للتعديل في الطلب.' });
+       }
 
        // 🔒 file_path لملف PDF: ملف موجود فعلاً ولا يخص مدرساً آخر
        if (type === 'pdfs' && updates.file_path !== undefined) {

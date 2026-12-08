@@ -1,4 +1,5 @@
 import TeacherLayout from '../../../components/TeacherLayout';
+import { IcoSearch, IcoAlert } from '../../../components/Icons';
 import { useState, useEffect } from 'react';
 
 // --- أيقونات SVG الاحترافية ---
@@ -196,7 +197,7 @@ export default function TeamPage() {
         <div className="modal-overlay alert-mode" onClick={closeAdd}>
             <div className="modal-box small" onClick={e => e.stopPropagation()}>
                 <div className="modal-header">
-                    <h3>🔍 إضافة مشرف</h3>
+                    <h3><IcoSearch /> إضافة مشرف</h3>
                     <button className="close-icon" onClick={closeAdd}>
                         {Icons.close}
                     </button>
@@ -249,7 +250,7 @@ export default function TeamPage() {
         <div className="modal-overlay alert-mode" onClick={() => setConfirmData({...confirmData,show:false})}>
             <div className="modal-box small" onClick={e => e.stopPropagation()}>
                 <div className="modal-header">
-                    <h3>⚠️ تأكيد الإجراء</h3>
+                    <h3><IcoAlert /> تأكيد الإجراء</h3>
                     <button className="close-icon" onClick={() => setConfirmData({...confirmData,show:false})}>
                         {Icons.close}
                     </button>

@@ -4,6 +4,7 @@ import { useRouter } from 'next/router';
 import { useBunnyUploadQueue } from '../../../hooks/useBunnyUploadQueue';
 import UploadQueueWidget from '../../../components/UploadQueueWidget';
 import FlashcardDeckEditor from '../../../components/FlashcardDeckEditor'; // 🗂️ محرر مجموعات الفلاش كاردس
+import ExamJsonImport from '../../../components/ExamJsonImport'; // 📥 استيراد أسئلة الامتحان من JSON (برومبت AI + صور Base64)
 
 // --- أيقونات SVG (محدثة لتتوافق مع الألوان الديناميكية) ---
 const Icons = {
@@ -95,7 +96,8 @@ export default function ContentManager() {
 
   // Exam Editor
   const [showExamSidebar, setShowExamSidebar] = useState(false);
-  const [examForm, setExamForm] = useState({ id: null, title: '', duration: 30, requiresName: true, randQ: true, randO: true, startTime: '', endTime: '', questions: [], notifyStudents: false, allowRetake: false });
+  const [showJsonImport, setShowJsonImport] = useState(false); // 📥 مودال استيراد الأسئلة من JSON
+  const [examForm, setExamForm] = useState({ id: null, title: '', duration: 30, requiresName: true, randQ: true, randO: true, startTime: '', endTime: '', questions: [], notifyStudents: false, allowRetake: false, essayAutoReveal: false });
   const [currentQ, setCurrentQ] = useState({ id: null, text: '', image: null, questionType: 'mcq', maxScore: 1, modelAnswer: '', explanation: '', options: ['', '', '', ''], correctIndex: 0 });
   const [editingQIndex, setEditingQIndex] = useState(-1);
   const [deletedQIds, setDeletedQIds] = useState([]);
@@ -705,8 +707,9 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
       }
 
       if (type === 'exam_editor') {
+          setShowJsonImport(false); // لا يفتح مودال الاستيراد تلقائياً من جلسة سابقة
           if (data.id && data.attempts_count > 0) {
-              showAlert('error', '⛔ لا يمكن تعديل هذا الامتحان لأنه تم حله من قبل طلاب مسبقاً.');
+              showAlert('error', 'لا يمكن تعديل هذا الامتحان لأنه تم حله من قبل طلاب مسبقاً.');
               return; 
           }
 
@@ -728,6 +731,7 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
                           randQ: fullExam.randomize_questions,
                           randO: fullExam.randomize_options,
                           allowRetake: fullExam.allow_retake || false,
+                          essayAutoReveal: fullExam.essay_auto_reveal || false,
                           startTime: formatDateForInput(fullExam.start_time),
                           endTime: formatDateForInput(fullExam.end_time),
                           // ✅ نحمّل القيمة الحقيقية من قاعدة البيانات بدل تصفيرها دائماً،
@@ -758,7 +762,7 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
               setExamForm({ 
     id: null, title: '', duration: 30, requiresName: true, randQ: true, randO: true, 
     startTime: '', endTime: '', questions: [], notifyStudents: false,
-    allowRetake: false 
+    allowRetake: false, essayAutoReveal: false
 });
           }
           setDeletedQIds([]); setEditingQIndex(-1); 
@@ -834,6 +838,21 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
       if (editingQIndex === i) resetCurrentQuestion();
   };
 
+  // 📥 استيراد أسئلة من JSON: الأسئلة بتتضاف للمحرر فقط (لا حفظ في السيرفر) — لازم «حفظ وإنهاء» بعدها
+  const handleJsonImport = (imported, importMode) => {
+      if (!imported || imported.length === 0) return;
+      if (importMode === 'replace') {
+          const removedIds = examForm.questions.filter(q => q.id).map(q => q.id);
+          if (removedIds.length) setDeletedQIds([...deletedQIds, ...removedIds]);
+          setExamForm({ ...examForm, questions: imported });
+      } else {
+          setExamForm({ ...examForm, questions: [...examForm.questions, ...imported] });
+      }
+      resetCurrentQuestion();
+      setShowJsonImport(false);
+      showAlert('success', `تم استيراد ${imported.length} سؤال — راجعهم ثم اضغط «حفظ وإنهاء» لتثبيتها`);
+  };
+
  const submitExam = async () => {
       if(!examForm.title || !examForm.startTime || !examForm.endTime || examForm.questions.length === 0) {
           return showAlert('error', 'البيانات ناقصة: يجب تحديد العنوان، وقت البدء والانتهاء، وإضافة أسئلة.');
@@ -842,7 +861,7 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
       const start = new Date(examForm.startTime);
       const end = new Date(examForm.endTime);
       if (end <= start) {
-          return showAlert('error', '⚠️ خطأ في التوقيت: وقت نهاية الامتحان يجب أن يكون بعد وقت البداية.');
+          return showAlert('error', 'خطأ في التوقيت: وقت نهاية الامتحان يجب أن يكون بعد وقت البداية.');
       }
       
       setLoading(true); 
@@ -864,7 +883,8 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
                   questions: examForm.questions, 
                   deletedQuestionIds: deletedQIds,
                   notifyStudents: examForm.notifyStudents, 
-                  allow_retake: examForm.allowRetake
+                  allow_retake: examForm.allowRetake,
+                  essay_auto_reveal: examForm.essayAutoReveal
               })
           });
 
@@ -1518,6 +1538,15 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
           />
       )}
 
+      {/* 📥 استيراد أسئلة الامتحان من JSON */}
+      {modalType === 'exam_editor' && showJsonImport && (
+          <ExamJsonImport
+              existingCount={examForm.questions.length}
+              onImport={handleJsonImport}
+              onClose={() => setShowJsonImport(false)}
+          />
+      )}
+
       {/* 4. Exam Editor */}
       {modalType === 'exam_editor' && (
           <div className="editor-overlay">
@@ -1525,6 +1554,8 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
                   <div className="editor-header">
                       <h3>{examForm.id ? 'تعديل الامتحان' : 'إنشاء امتحان جديد'}</h3>
                       <div className="header-actions">
+                          {/* زر حفظ ثابت أعلى الشاشة: لا يعتمد على ارتفاع القائمة الجانبية */}
+                          <button className="btn-save-header" onClick={submitExam} disabled={loading}>{loading ? 'جاري الحفظ...' : 'حفظ الامتحان'}</button>
                           <button className="mobile-toggle" onClick={() => setShowExamSidebar(!showExamSidebar)}>{Icons.menu} القائمة</button>
                           <button className="close-btn" onClick={() => setModalType(null)}>{Icons.close} إغلاق</button>
                       </div>
@@ -1533,6 +1564,7 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
                   <div className="editor-body">
                       {/* Left: Sidebar */}
                       <div className={`editor-sidebar ${showExamSidebar ? 'mobile-visible' : ''}`}>
+                          <div className="sidebar-scroll">
                           <div className="meta-section styled">
                               <label className="field-label">عنوان الامتحان</label>
                               <input className="input" value={examForm.title} onChange={e=>setExamForm({...examForm, title: e.target.value})} placeholder="العنوان..." />
@@ -1544,7 +1576,7 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
                               </div>
 
                               <div style={{marginTop: '15px', borderTop: '1px solid var(--border)', paddingTop: '10px'}}>
-                                  <label className="field-label" style={{color:'var(--gold)'}}>📅 الصلاحية الزمنية (إجباري)</label>
+                                  <label className="field-label" style={{color:'var(--gold)'}}>الصلاحية الزمنية (إجباري)</label>
                                   <label className="field-label" style={{fontSize: '0.8rem', marginTop:'5px'}}>يبدأ في:</label>
                                   <input 
                                       type="datetime-local" 
@@ -1577,6 +1609,26 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
                                       </label>
                                   </div>
 
+                                  {/* ✅ لو فيه أسئلة مقالية في الامتحان: تفعيل الخيار ده يعني النتيجة
+                                        هتتنشر للطالب فوراً بعد التسليم، مع عرض الإجابة النموذجية للمراجعة
+                                        الذاتية، من غير انتظار تصحيح يدوي — ودرجة المقالي مش بتتحسب في
+                                        الإجمالي (زي وضع التدريب بالظبط). لو مش مفعّل: السلوك زي ما هو،
+                                        الامتحان بيفضل "بانتظار التصحيح" لحد ما المعلم يصحح يدوي. */}
+                                  <div className="toggle-row" style={{marginTop: '10px', paddingTop: '10px', borderTop: '1px dashed var(--border)'}}>
+                                      <span style={{color: 'var(--gold)', fontSize: '0.85rem'}}>
+                                          إظهار الإجابة النموذجية تلقائياً للأسئلة المقالية (بدون تصحيح يدوي)
+                                      </span>
+                                      <label className="switch">
+                                          <input type="checkbox" checked={examForm.essayAutoReveal} onChange={e=>setExamForm({...examForm, essayAutoReveal: e.target.checked})} />
+                                          <span className="slider round"></span>
+                                      </label>
+                                  </div>
+                                  {examForm.essayAutoReveal && (
+                                      <p style={{fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '4px'}}>
+                                          تنبيه: درجة الأسئلة المقالية في هذا الامتحان لن تُحتسب في النتيجة النهائية — الطالب هيقارن إجابته بالنموذج بنفسه فور التسليم.
+                                      </p>
+                                  )}
+
                                   {/* ✅ يظهر التبديل عند الإنشاء والتعديل معاً — الإشعار سيُرسل عند حلول موعد بدء الامتحان (start_time)
                                         وليس عند لحظة الحفظ، سواء كان إنشاءً جديداً أو تعديلاً لموعد امتحان موجود */}
                                   <div className="toggle-row" style={{marginTop: '10px', paddingTop: '10px', borderTop: '1px dashed var(--border)'}}>
@@ -1600,9 +1652,11 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
                                   </div>
                               ))}
                               <button className="add-q-btn" onClick={() => { resetCurrentQuestion(); setShowExamSidebar(false); }}>{Icons.add} سؤال جديد</button>
+                              <button className="add-q-btn" style={{marginTop: '8px'}} onClick={() => { setShowJsonImport(true); setShowExamSidebar(false); }}>استيراد من JSON</button>
+                          </div>
                           </div>
                           <div className="sidebar-footer">
-                              <button className="btn-save-exam" onClick={submitExam}>حفظ وإنهاء</button>
+                              <button className="btn-save-exam" onClick={submitExam} disabled={loading}>حفظ وإنهاء</button>
                           </div>
                       </div>
                       
@@ -1629,7 +1683,7 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
                                   {Icons.image} {currentQ.image ? 'تغيير الصورة' : 'إرفاق صورة'}
                                   <input type="file" hidden accept="image/*" onChange={handleImageUpload} disabled={uploadingImg} />
                               </label>
-                              {uploadingImg && <span style={{marginLeft: '10px', color: 'var(--gold)', fontSize: '0.9em', fontWeight: 'bold'}}>جاري رفع الصورة... ⏳</span>}
+                              {uploadingImg && <span style={{marginLeft: '10px', color: 'var(--gold)', fontSize: '0.9em', fontWeight: 'bold'}}>جاري رفع الصورة...</span>}
                               {currentQ.image && <img src={`/api/admin/file-proxy?type=exam_images&filename=${currentQ.image}`} alt="preview" />}
                           </div>
 
@@ -2057,12 +2111,12 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
 
         /* --- Exam Editor --- */
         .editor-overlay { position: fixed; inset: 0; background: var(--bg-base); z-index: 10000; display: flex; flex-direction: column; }
-        .editor-container { display: flex; flex-direction: column; height: 100vh; }
+        .editor-container { display: flex; flex-direction: column; flex: 1; min-height: 0; }
         .editor-header { background: var(--bg-surface); padding: 15px 25px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
         .header-actions { display: flex; gap: 15px; }
         .mobile-toggle { display: none; background: var(--bg-elevated); border: 1px solid var(--border); color: var(--text-primary); padding: 8px 12px; border-radius: 8px; cursor: pointer; }
 
-        .editor-body { flex: 1; display: flex; overflow: hidden; position: relative; }
+        .editor-body { flex: 1; min-height: 0; display: flex; overflow: hidden; position: relative; }
         
         .editor-sidebar { width: 340px; background: var(--bg-surface); border-left: 1px solid var(--border); display: flex; flex-direction: column; flex-shrink: 0; height: 100%; transition: transform 0.3s ease; z-index: 50; }
         .meta-section.styled { padding: 20px; border-bottom: 1px solid var(--border); background: var(--bg-elevated); margin: 15px; border-radius: 12px; border: 1px solid var(--border); }
@@ -2083,7 +2137,8 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
         input:checked + .slider { background-color: var(--gold); }
         input:checked + .slider:before { transform: translateX(22px); }
 
-        .q-list-scroll { flex: 1; overflow-y: auto; padding: 15px; }
+        .sidebar-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+        .q-list-scroll { padding: 15px; }
         .list-title { color: var(--text-muted); font-size: 0.85rem; margin: 0 0 15px; border-bottom: 1px dashed var(--border); padding-bottom: 8px; font-weight: bold; }
         .q-item { padding: 12px; background: var(--bg-base); border-radius: 8px; margin-bottom: 10px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; color: var(--text-secondary); font-size: 0.9rem; border: 1px solid var(--border); transition: 0.2s; }
         .q-item:hover, .q-item.active { background: var(--bg-elevated); border-color: var(--gold); color: var(--text-primary); }
@@ -2093,9 +2148,12 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
         .del-btn:hover { opacity: 1; transform: scale(1.1); }
         .add-q-btn { width: 100%; padding: 12px; background: var(--gold-dimmer); border: 1px dashed var(--border-accent); color: var(--gold); border-radius: 8px; cursor: pointer; margin-top: 15px; display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: bold; transition: 0.2s; }
         .add-q-btn:hover { background: var(--gold-dim); }
-        .sidebar-footer { padding: 20px; border-top: 1px solid var(--border); background: var(--bg-surface); }
+        .sidebar-footer { flex-shrink: 0; padding: 12px 20px; border-top: 1px solid var(--border); background: var(--bg-surface); }
         .btn-save-exam { width: 100%; background: #22c55e; color: #111009; padding: 14px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; font-size: 1rem; transition: 0.2s; }
         .btn-save-exam:hover { background: #16a34a; transform: translateY(-2px); box-shadow: 0 4px 12px rgba(34, 197, 94, 0.3); }
+
+        .btn-save-header { background: #22c55e; color: #111009; border: none; border-radius: 8px; padding: 8px 18px; font-weight: bold; cursor: pointer; white-space: nowrap; }
+        .btn-save-header:disabled, .btn-save-exam:disabled { opacity: 0.6; cursor: wait; }
 
         .editor-main { flex: 1; padding: 35px; overflow-y: auto; background: var(--bg-base); }
         .editor-main h4 { color: var(--gold); margin-top: 0; font-size: 1.2rem; margin-bottom: 20px; }
@@ -2133,6 +2191,8 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
             .sidebar-overlay { position: absolute; inset: 0; background: rgba(0,0,0,0.6); z-index: 40; backdrop-filter: blur(3px); }
             
             .editor-main { padding: 20px; }
+            .editor-header { padding: 10px 12px; gap: 8px; flex-wrap: wrap; }
+            .header-actions { gap: 6px; flex-wrap: wrap; }
         }
 
         @media (max-width: 600px) {

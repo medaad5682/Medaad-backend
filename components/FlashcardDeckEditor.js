@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, memo } from 'react';
+import { IcoImage, IcoTrash, IcoEye, IcoEdit, IcoSave, IcoBell, IcoPackage, IcoClipboard, IcoLayers } from './Icons';
 import FlashcardBulkImport, { FlashcardBulkImageImport } from './FlashcardBulkImport'; // 📋 استيراد من نص (Step 9) + 🖼️ صور بالجملة (Step 10)
 import FlashcardAnkiImport from './FlashcardAnkiImport'; // 📦 استيراد ملف Anki / AnkiDroid (.apkg)
 import useImageResizeUpload, { isAllowedImage, MAX_INPUT_BYTES } from '../hooks/useImageResizeUpload'; // 🖼️ تصغير + رفع (Step 10)
@@ -74,12 +75,12 @@ function Side({ cardKey, side, label, tone, text, image, busy, showError, onText
       <div className="fce-side-foot">
         {image ? (
           <span className="fce-chip">
-            🖼️ صورة مرفقة
+            <IcoImage /> صورة مرفقة
             <button type="button" title="إزالة الصورة" onClick={() => onRemoveImage(cardKey, `${side}_image_file_id`)}>✕</button>
           </span>
         ) : (
           <label className={`fce-img-btn${busy ? ' busy' : ''}`}>
-            {busy ? 'جاري الرفع... ⏳' : '🖼️ إضافة صورة'}
+            {busy ? 'جاري الرفع...' : <><IcoImage /> إضافة صورة</>}
             <input
               type="file"
               accept="image/png,image/jpeg"
@@ -111,7 +112,7 @@ const CardRow = memo(function CardRow({
           <button type="button" title="تحريك لأعلى" onClick={() => onMove(index, -1)} disabled={isFirst}>↑</button>
           <button type="button" title="تحريك لأسفل" onClick={() => onMove(index, 1)} disabled={isLast}>↓</button>
           <button type="button" title="تكرار البطاقة" onClick={() => onDuplicate(index)}>⧉</button>
-          <button type="button" title="حذف البطاقة" className="danger" onClick={() => onDelete(index)}>🗑</button>
+          <button type="button" title="حذف البطاقة" className="danger" onClick={() => onDelete(index)}><IcoTrash size={16} /></button>
         </div>
       </div>
       <div className="fce-sides">
@@ -414,12 +415,12 @@ export default function FlashcardDeckEditor({ deckId = null, subjectId, canManag
         </div>
         <div className="fce-header-actions">
           {mode === 'edit' ? (
-            <button type="button" className="fce-btn" onClick={startPreview} disabled={loading || cards.length === 0}>👁️ معاينة البطاقات</button>
+            <button type="button" className="fce-btn" onClick={startPreview} disabled={loading || cards.length === 0}><IcoEye /> معاينة البطاقات</button>
           ) : (
-            <button type="button" className="fce-btn" onClick={() => setMode('edit')}>✏️ رجوع للتعديل</button>
+            <button type="button" className="fce-btn" onClick={() => setMode('edit')}><IcoEdit /> رجوع للتعديل</button>
           )}
           <button type="button" className="fce-btn primary" onClick={save} disabled={loading || saving || isUploading}>
-            {saving ? 'جاري الحفظ...' : '💾 حفظ'}
+            {saving ? 'جاري الحفظ...' : <><IcoSave /> حفظ</>}
           </button>
           <button type="button" className="fce-btn ghost" onClick={requestClose}>إغلاق ✕</button>
         </div>
@@ -493,7 +494,7 @@ export default function FlashcardDeckEditor({ deckId = null, subjectId, canManag
               {!id && isActive && canManage && (
                 <label className="fce-option">
                   <div className="fce-option-text">
-                    <b>🔔 إشعار الطلاب</b>
+                    <b><IcoBell /> إشعار الطلاب</b>
                     <small>إرسال إشعار للطلاب المشتركين في المادة عند الحفظ</small>
                   </div>
                   <span className="fce-switch">
@@ -512,21 +513,21 @@ export default function FlashcardDeckEditor({ deckId = null, subjectId, canManag
               <span className="fce-count-pill">{cards.length} / {MAX_CARDS}</span>
             </div>
             <div className="fce-toolbar-actions">
-              <button type="button" className="fce-btn accent" onClick={() => (canManage ? setShowAnkiImport(true) : alertMsg('error', deniedMessage))} title="استيراد ملف Anki / AnkiDroid">📦 استيراد من Anki</button>
-              <button type="button" className="fce-btn" onClick={() => setShowImport(true)}>📋 من نص</button>
-              <button type="button" className="fce-btn" onClick={() => (canManage ? setShowImageImport(true) : alertMsg('error', deniedMessage))}>🖼️ من صور</button>
+              <button type="button" className="fce-btn accent" onClick={() => (canManage ? setShowAnkiImport(true) : alertMsg('error', deniedMessage))} title="استيراد ملف Anki / AnkiDroid"><IcoPackage /> استيراد من Anki</button>
+              <button type="button" className="fce-btn" onClick={() => setShowImport(true)}><IcoClipboard /> من نص</button>
+              <button type="button" className="fce-btn" onClick={() => (canManage ? setShowImageImport(true) : alertMsg('error', deniedMessage))}><IcoImage /> من صور</button>
               <button type="button" className="fce-btn primary" onClick={addCard}>+ بطاقة</button>
             </div>
           </div>
 
           {cards.length === 0 && (
             <div className="fce-empty">
-              <div className="fce-empty-icon">🗂️</div>
+              <div className="fce-empty-icon"><IcoLayers strokeWidth={1.5} /></div>
               <p>لا توجد بطاقات بعد</p>
               <small>أضف بطاقة يدوياً أو استورد مجموعة جاهزة من Anki</small>
               <div className="fce-empty-actions">
                 <button type="button" className="fce-btn primary" onClick={addCard}>+ إضافة بطاقة</button>
-                <button type="button" className="fce-btn accent" onClick={() => (canManage ? setShowAnkiImport(true) : alertMsg('error', deniedMessage))}>📦 استيراد من Anki</button>
+                <button type="button" className="fce-btn accent" onClick={() => (canManage ? setShowAnkiImport(true) : alertMsg('error', deniedMessage))}><IcoPackage /> استيراد من Anki</button>
               </div>
             </div>
           )}

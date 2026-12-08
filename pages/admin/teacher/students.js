@@ -1,4 +1,5 @@
 import TeacherLayout from '../../../components/TeacherLayout';
+import { IcoCrown, IcoSearch, IcoFilter, IcoRefresh, IcoPlus, IcoBan, IcoPackage, IcoFile, IcoBook, IcoAlert } from '../../../components/Icons';
 import { useState, useEffect, useRef } from 'react';
 
 // أيقونة الطلاب للعنوان (نفس أيقونة لوحة الإدارة العليا)
@@ -413,7 +414,7 @@ export default function StudentsPage() {
             <h1>إدارة الطلاب</h1>
             <p>
               {isLeader
-                ? <>👑 أنت قائد فريق "{teamName}" — تصفح طلاب كل مدرسي الفريق، وفعّل باقاتهم.</>
+                ? <><IcoCrown /> أنت قائد فريق "{teamName}" — تصفح طلاب كل مدرسي الفريق، وفعّل باقاتهم.</>
                 : 'تصفح طلابك، تحكم في الصلاحيات، وتابع الحالات.'}
             </p>
           </div>
@@ -436,7 +437,7 @@ export default function StudentsPage() {
 
       <div className="controls-container">
           <div className="search-wrapper">
-             <span className="search-icon">🔍</span>
+             <span className="search-icon"><IcoSearch /></span>
              <input
                 className="search-input"
                 placeholder="بحث بالاسم، رقم الهاتف، البريد الإلكتروني، أو الـ ID ثم اضغط Enter..."
@@ -447,20 +448,20 @@ export default function StudentsPage() {
           </div>
 
           <button className={`filter-btn ${hasActiveFilters ? 'active' : ''}`} onClick={() => { setTempFilters(activeFilters); setTempFilterMode(filterMode); setShowFilterModal(true); }}>
-              🌪️ فلترة {hasActiveFilters && `(${activeFilters.courses.length + activeFilters.subjects.length})`}
+              <IcoFilter /> فلترة {hasActiveFilters && `(${activeFilters.courses.length + activeFilters.subjects.length})`}
           </button>
 
-          <button onClick={handleRefresh} className="btn-refresh" title="تحديث البيانات">🔄</button>
+          <button onClick={handleRefresh} className="btn-refresh" title="تحديث البيانات"><IcoRefresh size={18} /></button>
       </div>
 
       {selectedUsers.length > 0 && (
           <div className="bulk-glass-bar">
               <div className="bulk-info"><span className="count-badge">{selectedUsers.length}</span> <span>محدد</span></div>
               <div className="bulk-actions">
-                  <button onClick={() => handleBulkAction('grant')} className="glass-btn">➕ منح صلاحية</button>
+                  <button onClick={() => handleBulkAction('grant')} className="glass-btn"><IcoPlus /> منح صلاحية</button>
                   {hasActiveFilters && (
                       <button onClick={() => handleBulkAction('revoke_filtered')} className="glass-btn danger">
-                          🚫 سحب المفلتر
+                          <IcoBan /> سحب المفلتر
                       </button>
                   )}
               </div>
@@ -522,7 +523,7 @@ export default function StudentsPage() {
           <div className="modal-overlay" onClick={() => setShowFilterModal(false)}>
               <div className="modal-box filter-modal" onClick={e => e.stopPropagation()}>
                   <div className="modal-head">
-                      <h3>🌪️ تصفية الطلاب</h3>
+                      <h3><IcoFilter /> تصفية الطلاب</h3>
                       <button className="close-icon" onClick={() => setShowFilterModal(false)}>✕</button>
                   </div>
                   <div className="modal-content scrollable custom-scrollbar">
@@ -554,7 +555,7 @@ export default function StudentsPage() {
                           <div key={course.id} className="filter-group">
                               <label className="checkbox-row main">
                                   <input type="checkbox" checked={tempFilters.courses.includes(String(course.id))} onChange={() => toggleTempFilter('courses', String(course.id))} />
-                                  <span>📦 {course.title}{isLeader && <span className="badge-owned">{course.teacher_name}</span>}</span>
+                                  <span><IcoPackage /> {course.title}{isLeader && <span className="badge-owned">{course.teacher_name}</span>}</span>
                               </label>
                               <div className="filter-subs">
                                   {course.subjects?.map(subject => (
@@ -570,7 +571,7 @@ export default function StudentsPage() {
                   </div>
                   <div className="modal-footer" style={{justifyContent: 'space-between'}}>
                       <button className="cancel-btn danger-text" onClick={() => { setTempFilters({courses:[], subjects:[]}); setActiveFilters({courses:[], subjects:[]}); setTempFilterMode('or'); setFilterMode('or'); setCurrentPage(1); setShowFilterModal(false); }}>مسح الفلاتر</button>
-                      <button className="confirm-btn" onClick={applyFilters}>عرض ({tempFilters.courses.length + tempFilters.subjects.length}) ✅</button>
+                      <button className="confirm-btn" onClick={applyFilters}>عرض ({tempFilters.courses.length + tempFilters.subjects.length})</button>
                   </div>
               </div>
           </div>
@@ -624,11 +625,11 @@ export default function StudentsPage() {
 
                       {/* الاشتراكات */}
                       <div className="subs-wrapper">
-                          <div className="subs-header"><h4>الاشتراكات الحالية</h4><button className="add-sub-btn" onClick={() => openGrantModal(viewUser)}>➕ منح صلاحية</button></div>
+                          <div className="subs-header"><h4>الاشتراكات الحالية</h4><button className="add-sub-btn" onClick={() => openGrantModal(viewUser)}><IcoPlus /> منح صلاحية</button></div>
                           {loadingSubs ? <div className="loader-line"></div> : (
                               <div className="subs-grid">
                                   <div className="sub-column">
-                                      <h5>📦 الكورسات الكاملة</h5>
+                                      <h5><IcoPackage /> الكورسات الكاملة</h5>
                                       {userSubs.courses.length > 0 ? userSubs.courses.map(c => {
                                           const badge = formatAccessExpiryBadge(c.expires_at);
                                           return (
@@ -642,7 +643,7 @@ export default function StudentsPage() {
                                       ); }) : <p className="empty-text">لا يوجد</p>}
                                   </div>
                                   <div className="sub-column">
-                                      <h5>📄 المواد الفردية</h5>
+                                      <h5><IcoFile /> المواد الفردية</h5>
                                       {userSubs.subjects.length > 0 ? userSubs.subjects.map(s => {
                                           const badge = formatAccessExpiryBadge(s.expires_at);
                                           return (
@@ -667,7 +668,7 @@ export default function StudentsPage() {
       {showGrantModal && (
           <div className="modal-overlay" onClick={() => setShowGrantModal(false)}>
               <div className="modal-box grant-modal" onClick={e => e.stopPropagation()}>
-                  <div className="modal-head"><h3>➕ إضافة صلاحيات {grantTarget === 'bulk' ? 'جماعية' : ''}</h3><button className="close-icon" onClick={() => setShowGrantModal(false)}>✕</button></div>
+                  <div className="modal-head"><h3><IcoPlus /> إضافة صلاحيات {grantTarget === 'bulk' ? 'جماعية' : ''}</h3><button className="close-icon" onClick={() => setShowGrantModal(false)}>✕</button></div>
                   <div className="modal-content scrollable custom-scrollbar">
                       {isLeader ? (
                           <>
@@ -682,7 +683,7 @@ export default function StudentsPage() {
                                               <label className="package-header-label">
                                                   <input type="checkbox" checked={selectedGrantItems.packages.includes(pkg.id)} onChange={() => toggleGrantItem('packages', pkg.id)} />
                                                   <div className="package-info">
-                                                      <span className="package-title">📦 باقة: {pkg.title}</span>
+                                                      <span className="package-title"><IcoPackage /> باقة: {pkg.title}</span>
                                                       <span className="package-meta">{pkgCourses.length} كورس • السعر: {pkgPrice}</span>
                                                   </div>
                                               </label>
@@ -708,7 +709,7 @@ export default function StudentsPage() {
                               {/* 📚 2) الكورسات التي لا تنتمي لأي باقة — بعد الباقات */}
                               {standaloneGrantCourses.length > 0 && (
                                   <div className="standalone-section">
-                                      <div className="section-title">📚 كورسات بدون باقة</div>
+                                      <div className="section-title"><IcoBook /> كورسات بدون باقة</div>
                                       {standaloneGrantCourses.map(c => renderLeaderCourseCard(c, `free:${c.id}`))}
                                   </div>
                               )}
@@ -730,11 +731,11 @@ export default function StudentsPage() {
                                       {isCourseGrantable ? (
                                           <label className="checkbox-row main">
                                               <input type="checkbox" checked={selectedGrantItems.courses.includes(course.id)} onChange={() => toggleGrantItem('courses', course.id)} />
-                                              <span>📦 {course.title} (كامل){isLeader && <span className="badge-owned">{course.teacher_name}</span>}</span>
+                                              <span><IcoPackage /> {course.title} (كامل){isLeader && <span className="badge-owned">{course.teacher_name}</span>}</span>
                                           </label>
                                       ) : (
                                           <div className="checkbox-row main disabled-row">
-                                              <span>📦 {course.title} <span className="badge-owned">(مملوك مسبقاً)</span></span>
+                                              <span><IcoPackage /> {course.title} <span className="badge-owned">(مملوك مسبقاً)</span></span>
                                           </div>
                                       )}
                                       <div className="filter-subs">
@@ -768,7 +769,7 @@ export default function StudentsPage() {
                       />
                       <span className="grant-note-count">{grantNote.length}/200</span>
                   </div>
-                  <div className="modal-footer"><button className="cancel-btn" onClick={() => setShowGrantModal(false)}>إلغاء</button><button className="confirm-btn" onClick={submitGrant}>تأكيد ✅</button></div>
+                  <div className="modal-footer"><button className="cancel-btn" onClick={() => setShowGrantModal(false)}>إلغاء</button><button className="confirm-btn" onClick={submitGrant}>تأكيد</button></div>
               </div>
           </div>
       )}
@@ -777,7 +778,7 @@ export default function StudentsPage() {
       {confirmData.show && (
         <div className="modal-overlay alert-overlay">
           <div className="modal-box alert-box">
-            <h3>⚠️ تأكيد الإجراء</h3>
+            <h3><IcoAlert /> تأكيد الإجراء</h3>
             <p>{confirmData.message}</p>
             <div className="alert-actions">
               <button className="cancel-btn" onClick={()=>setConfirmData({...confirmData, show:false})}>إلغاء</button>

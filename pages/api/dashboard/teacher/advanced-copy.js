@@ -284,6 +284,7 @@ export default async function handler(req, res) {
                       randomize_questions: oldExam.randomize_questions,
                       randomize_options: oldExam.randomize_options,
                       allow_retake: oldExam.allow_retake,
+                      essay_auto_reveal: oldExam.essay_auto_reveal,
                       is_active: oldExam.is_active,
                       sort_order: oldExam.sort_order,
                       // ⚠️ لا يتم نسخ علَم الإشعار عمداً حتى لا يعيد الكرون إشعار الطلاب بامتحان جديد بالخطأ
@@ -469,6 +470,7 @@ export default async function handler(req, res) {
                       randomize_questions: oldExam.randomize_questions,
                       randomize_options: oldExam.randomize_options,
                       allow_retake: oldExam.allow_retake,
+                      essay_auto_reveal: oldExam.essay_auto_reveal,
                       is_active: oldExam.is_active,
                       sort_order: oldExam.sort_order,
                       // ⚠️ لا يتم نسخ علَم الإشعار عمداً حتى لا يعيد الكرون إشعار الطلاب بامتحان جديد بالخطأ

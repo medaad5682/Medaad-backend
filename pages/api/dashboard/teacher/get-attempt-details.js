@@ -26,6 +26,7 @@ export default async (req, res) => {
         exam_id,
         status,
         is_published,
+        answers_data,
         exams ( title, teacher_id ),
         users ( first_name, phone )
       `)
@@ -61,18 +62,26 @@ export default async (req, res) => {
     // ========================================================
     // 4. جلب الإجابات التي اختارها الطالب في هذه المحاولة
     // ========================================================
-    const { data: userAnswers, error: uaError } = await supabase
-      .from('user_answers')
-      .select('question_id, selected_option_id, is_correct, text_answer, earned_score, teacher_feedback')
-      .eq('attempt_id', attemptId);
-
-    if (uaError) throw uaError;
-
-    // تحويل إجابات الطالب إلى (Map/Dictionary) لسهولة وسرعة البحث
+    // ✅ الامتحانات الجديدة (answers_storage_version = 2) بتخزن كل إجابات الطالب جوه
+    //    نفس صف المحاولة (answers_data)، فمفيش داعي نستعلم على user_answers خالص.
+    //    الامتحانات القديمة تفضل بنفس السلوك الأصلي تماماً.
     const studentAnswersMap = {};
-    userAnswers?.forEach(ans => {
-      studentAnswersMap[ans.question_id] = ans;
-    });
+    if (attempt.answers_data) {
+        Object.entries(attempt.answers_data).forEach(([qId, ans]) => {
+            studentAnswersMap[qId] = ans;
+        });
+    } else {
+        const { data: userAnswers, error: uaError } = await supabase
+          .from('user_answers')
+          .select('question_id, selected_option_id, is_correct, text_answer, earned_score, teacher_feedback')
+          .eq('attempt_id', attemptId);
+
+        if (uaError) throw uaError;
+
+        userAnswers?.forEach(ans => {
+          studentAnswersMap[ans.question_id] = ans;
+        });
+    }
 
     // ========================================================
     // 5. تنسيق البيانات (وترتيب الأسئلة كما ظهرت للطالب)

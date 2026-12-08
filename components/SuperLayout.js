@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
+import { IcoSun, IcoMoon, IcoLogOut } from './Icons';
 
 // استدعاء صورة اللوجو (تأكد من أن المسار يطابق هيكل مشروعك)
 import medaadLogo from '../styles/medaad-logo.png';
@@ -156,7 +157,7 @@ export default function SuperLayout({ children, title }) {
     return (
       <div style={{ minHeight: '100vh', background: isDark ? '#0d0d0d' : '#faf8f2', display: 'flex', justifyContent: 'center', alignItems: 'center', flexDirection: 'column', gap: '15px' }}>
         <div style={{ width: 52, height: 52, border: `4px solid ${isDark ? '#2a2a2a' : '#e8dfc0'}`, borderTop: `4px solid #c9a84c`, borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
-        <p style={{ color: '#c9a84c', fontFamily: 'sans-serif', fontWeight: 'bold' }}>جاري تحميل لوحة المدير العام... 🔐</p>
+        <p style={{ color: '#c9a84c', fontFamily: 'sans-serif', fontWeight: 'bold' }}>جاري تحميل لوحة المدير العام...</p>
         <style>{`@keyframes spin { 0%{transform:rotate(0deg)} 100%{transform:rotate(360deg)} }`}</style>
       </div>
     );
@@ -193,7 +194,7 @@ export default function SuperLayout({ children, title }) {
           )}
 
           <button onClick={toggleTheme} className="theme-toggle" title={isDark ? 'الوضع الفاتح' : 'الوضع الداكن'}>
-            {isDark ? '☀️' : '🌙'}
+            {isDark ? <IcoSun size={18} /> : <IcoMoon size={18} />}
           </button>
           
           <button onClick={() => setShowLogoutModal(true)} className="logout-btn">
@@ -252,7 +253,7 @@ export default function SuperLayout({ children, title }) {
       {showLogoutModal && (
         <div className="modal-overlay">
           <div className="modal-box">
-            <div className="modal-icon-wrap">👋</div>
+            <div className="modal-icon-wrap" style={{ color: 'var(--gold)' }}><IcoLogOut strokeWidth={1.5} /></div>
             <h3>تسجيل الخروج</h3>
             <p>هل أنت متأكد من أنك تريد إنهاء الجلسة والخروج؟</p>
             <div className="modal-actions">

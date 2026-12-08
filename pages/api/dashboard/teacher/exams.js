@@ -69,7 +69,8 @@ export default async (req, res) => {
         randomizeQuestions, 
         randomizeOptions,
         notifyStudents,
-        allow_retake // ✅ استلام خيار السماح بإعادة الامتحان للتدريب
+        allow_retake, // ✅ استلام خيار السماح بإعادة الامتحان للتدريب
+        essay_auto_reveal // ✅ إظهار الإجابة النموذجية تلقائياً للأسئلة المقالية (بدون تصحيح يدوي)
       } = examData;
 
       if (start_time && end_time) {
@@ -143,6 +144,7 @@ export default async (req, res) => {
                 randomize_questions: randomizeQuestions || false,
                 randomize_options: randomizeOptions || false,
                 allow_retake: allow_retake || false,
+                essay_auto_reveal: essay_auto_reveal === true,
                 // 🔔 تخزين علَم الإشعار — سيُرسله الكرون عند حلول موعد الامتحان
                 notify_students: wantsNotify
             }).select().single();
@@ -193,6 +195,8 @@ export default async (req, res) => {
                 randomize_questions: randomizeQuestions || false,
                 randomize_options: randomizeOptions || false,
                 allow_retake: allow_retake || false,
+                // ✅ لا نلمس العمود لو العميل ما أرسلهوش (تطبيق المعلم القديم مثلاً)، حتى لا نصفّر إعداد المعلم بالغلط
+                ...(essay_auto_reveal !== undefined ? { essay_auto_reveal: essay_auto_reveal === true } : {}),
                 notify_students: wantsNotify // ← نُعيد ضبط العلَم عند كل تعديل
             })
             .eq('id', targetExamId)
@@ -205,36 +209,60 @@ export default async (req, res) => {
         }
 
         // إدخال الأسئلة
+        // ⚡ إدخال بالدفعات (chunks) بدل استعلامين متتاليين لكل سؤال:
+        //    امتحان بـ 500 سؤال كان بيعمل ~1000 استعلام ورا بعض (بطيء + خطر timeout)،
+        //    دلوقتي ~6 استعلامات. الربط بين السؤال واختياراته بيتم بـ sort_order (= ترتيبه في المصفوفة).
         if (action !== 'delete' && questions && questions.length > 0) {
-            for (const [index, q] of questions.entries()) {
-                // ✅ نوع السؤال: اختياري (mcq) أو مقالي (essay) - افتراضياً mcq للتوافق مع البيانات القديمة
-                const questionType = q.questionType === 'essay' ? 'essay' : 'mcq';
+            const CHUNK = 100;
+            for (let start = 0; start < questions.length; start += CHUNK) {
+                const slice = questions.slice(start, start + CHUNK);
 
-                const { data: newQ, error: qErr } = await supabase.from('questions').insert({
-                    exam_id: targetExamId, 
-                    question_text: q.text,
-                    image_file_id: q.image || null,
-                    sort_order: index,
-                    question_type: questionType,
-                    // ✅ الدرجة العظمى: للأسئلة المقالية تُؤخذ من إدخال المعلم، وللاختيارية تبقى 1 دائماً
-                    max_score: questionType === 'essay' ? (parseFloat(q.maxScore) || 1) : 1,
-                    // ✅ الإجابة النموذجية: تُحفظ فقط للأسئلة المقالية، ليراها الطالب في النتيجة/المراجعة
-                    model_answer: questionType === 'essay' ? (q.modelAnswer || null) : null,
-                    // ✅ شرح الإجابة (اختياري): يُحفظ فقط للأسئلة الاختيارية
-                    explanation: questionType === 'mcq' ? normalizeExplanation(q.explanation) : null,
-                }).select().single();
+                const questionRows = slice.map((q, i) => {
+                    // ✅ نوع السؤال: اختياري (mcq) أو مقالي (essay) - افتراضياً mcq للتوافق مع البيانات القديمة
+                    const questionType = q.questionType === 'essay' ? 'essay' : 'mcq';
+                    return {
+                        exam_id: targetExamId,
+                        question_text: q.text,
+                        image_file_id: q.image || null,
+                        sort_order: start + i,
+                        question_type: questionType,
+                        // ✅ الدرجة العظمى: للمقالي من إدخال المعلم، وللاختياري 1 دائماً
+                        max_score: questionType === 'essay' ? (parseFloat(q.maxScore) || 1) : 1,
+                        // ✅ الإجابة النموذجية: للمقالي فقط
+                        model_answer: questionType === 'essay' ? (q.modelAnswer || null) : null,
+                        // ✅ شرح الإجابة (اختياري): للاختياري فقط
+                        explanation: questionType === 'mcq' ? normalizeExplanation(q.explanation) : null,
+                    };
+                });
+
+                const { data: insertedQs, error: qErr } = await supabase
+                    .from('questions')
+                    .insert(questionRows)
+                    .select('id, sort_order');
 
                 if (qErr) throw qErr;
 
-                // ✅ الخيارات تُحفظ فقط للأسئلة الاختيارية - الأسئلة المقالية لا تحتاج جدول options
-                if (newQ && questionType === 'mcq' && q.options) {
-                    const optionsData = q.options.map((optText, i) => ({
-                        question_id: newQ.id,
-                        option_text: optText,
-                        is_correct: i === parseInt(q.correctIndex),
-                        sort_order: i
-                    }));
-                    await supabase.from('options').insert(optionsData);
+                const idBySortOrder = new Map((insertedQs || []).map(r => [r.sort_order, r.id]));
+
+                // ✅ الخيارات تُحفظ فقط للأسئلة الاختيارية - المقالي لا يحتاج جدول options
+                const optionsData = [];
+                slice.forEach((q, i) => {
+                    const questionType = q.questionType === 'essay' ? 'essay' : 'mcq';
+                    const newQId = idBySortOrder.get(start + i);
+                    if (!newQId || questionType !== 'mcq' || !q.options) return;
+                    q.options.forEach((optText, optIdx) => {
+                        optionsData.push({
+                            question_id: newQId,
+                            option_text: optText,
+                            is_correct: optIdx === parseInt(q.correctIndex),
+                            sort_order: optIdx
+                        });
+                    });
+                });
+
+                if (optionsData.length > 0) {
+                    const { error: optErr } = await supabase.from('options').insert(optionsData);
+                    if (optErr) throw optErr;
                 }
             }
         }

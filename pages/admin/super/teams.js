@@ -189,11 +189,49 @@ export default function TeamsAndPackages() {
     setConfirmModal({
       show: true,
       title: 'تعيين قائد جديد',
-      message: `سيصبح "${member.name}" قائد فريق "${team.name}"، وستتحول طريقة حسابه المالية إلى "سعر الكورس". متابعة؟`,
+      message: `سيصبح "${member.name}" القائد الأساسي لفريق "${team.name}"، وستتحول طريقة حسابه المالية إلى "سعر الكورس". القائد الأساسي الحالي يبقى عضواً عادياً (للإبقاء عليه كقائد أضِفه بعدها كقائد مشارك). متابعة؟`,
       action: async () => {
         try {
           await postTeams({ action: 'set_leader', teamId: team.id, teacherId: member.id });
           showToast('تم تعيين القائد الجديد');
+          fetchTeams();
+        } catch (err) {
+          showToast(err.message, 'error');
+        } finally {
+          closeConfirm();
+        }
+      },
+    });
+  };
+
+  const handleAddCoLeader = (team, member) => {
+    setConfirmModal({
+      show: true,
+      title: 'إضافة قائد مشارك',
+      message: `سيصبح \"${member.name}\" قائداً مشاركاً في فريق \"${team.name}\" بنفس صلاحيات القائد الأساسي (باقات، كورسات الفريق، طلاب الفريق)، وستتحول طريقة حسابه المالية إلى \"سعر الكورس\". متابعة؟`,
+      action: async () => {
+        try {
+          await postTeams({ action: 'add_co_leader', teamId: team.id, teacherId: member.id });
+          showToast('تمت إضافة القائد المشارك');
+          fetchTeams();
+        } catch (err) {
+          showToast(err.message, 'error');
+        } finally {
+          closeConfirm();
+        }
+      },
+    });
+  };
+
+  const handleRemoveCoLeader = (team, member) => {
+    setConfirmModal({
+      show: true,
+      title: 'إزالة صفة القيادة',
+      message: `سيرجع \"${member.name}\" عضواً عادياً في فريق \"${team.name}\" ويفقد صلاحيات القائد (يبقى في الفريق). متابعة؟`,
+      action: async () => {
+        try {
+          await postTeams({ action: 'remove_co_leader', teamId: team.id, teacherId: member.id });
+          showToast('تمت إزالة صفة القيادة');
           fetchTeams();
         } catch (err) {
           showToast(err.message, 'error');
@@ -343,6 +381,8 @@ export default function TeamsAndPackages() {
             onAddTeacher={handleAddTeacher}
             onRemoveTeacher={handleRemoveTeacher}
             onSetLeader={handleSetLeader}
+            onAddCoLeader={handleAddCoLeader}
+            onRemoveCoLeader={handleRemoveCoLeader}
           />
         ) : (
           <PackagesTab
@@ -525,7 +565,7 @@ export default function TeamsAndPackages() {
 // ============================================================
 // Teams tab
 // ============================================================
-function TeamsTab({ teams, unassignedTeachers, addTeacherPick, setAddTeacherPick, onCreateClick, onRenameClick, onDelete, onAddTeacher, onRemoveTeacher, onSetLeader }) {
+function TeamsTab({ teams, unassignedTeachers, addTeacherPick, setAddTeacherPick, onCreateClick, onRenameClick, onDelete, onAddTeacher, onRemoveTeacher, onSetLeader, onAddCoLeader, onRemoveCoLeader }) {
   return (
     <div>
       <div className="toolbar">
@@ -540,7 +580,10 @@ function TeamsTab({ teams, unassignedTeachers, addTeacherPick, setAddTeacherPick
             <div className="team-card-header">
               <div>
                 <h3>{team.name}</h3>
-                <span className="team-leader-line"><IconCrown className="gold-icon" /> القائد: {team.leader_name || '—'}</span>
+                <span className="team-leader-line"><IconCrown className="gold-icon" /> القائد الأساسي: {team.leader_name || '—'}</span>
+                {(team.co_leader_names || []).length > 0 && (
+                  <span className="team-leader-line co"><IconCrown className="muted-icon" /> القادة المشاركون: {team.co_leader_names.join('، ')}</span>
+                )}
               </div>
               <div className="team-card-actions">
                 <button className="icon-btn" onClick={() => onRenameClick(team)} title="تعديل الاسم"><IconEdit /></button>
@@ -551,21 +594,35 @@ function TeamsTab({ teams, unassignedTeachers, addTeacherPick, setAddTeacherPick
             <div className="team-meta">{team.members.length} أعضاء · {team.packages_count} باقة/باقات</div>
 
             <div className="members-list">
-              {team.members.map(member => (
-                <div key={member.id} className="member-row">
-                  <span className="member-name">
-                    {String(member.id) === String(team.leader_teacher_id) && <IconCrown className="gold-icon" size={13} />}
-                    {member.name}
-                  </span>
-                  <span className={`billing-badge billing-${member.billing_method}`}>{billingLabel(member.billing_method)}</span>
-                  {String(member.id) !== String(team.leader_teacher_id) && (
-                    <div className="member-actions">
-                      <button className="link-btn" onClick={() => onSetLeader(team, member)}>تعيين قائد</button>
-                      <button className="link-btn danger" onClick={() => onRemoveTeacher(team, member)}>إزالة</button>
-                    </div>
-                  )}
-                </div>
-              ))}
+              {team.members.map(member => {
+                const isPrimary = String(member.id) === String(team.leader_teacher_id);
+                const isCo = (team.co_leader_ids || []).some(id => String(id) === String(member.id));
+                return (
+                  <div key={member.id} className="member-row">
+                    <span className="member-name">
+                      {isPrimary && <IconCrown className="gold-icon" size={13} />}
+                      {isCo && <IconCrown className="muted-icon" size={13} />}
+                      {member.name}
+                      {isPrimary && <span className="role-chip primary">أساسي</span>}
+                      {isCo && <span className="role-chip co">مشارك</span>}
+                    </span>
+                    <span className={`billing-badge billing-${member.billing_method}`}>{billingLabel(member.billing_method)}</span>
+                    {!isPrimary && (
+                      <div className="member-actions">
+                        <button className="link-btn" onClick={() => onSetLeader(team, member)}>تعيين قائد أساسي</button>
+                        {isCo ? (
+                          <button className="link-btn danger" onClick={() => onRemoveCoLeader(team, member)}>إزالة القيادة</button>
+                        ) : (
+                          <>
+                            <button className="link-btn" onClick={() => onAddCoLeader(team, member)}>قائد مشارك</button>
+                            <button className="link-btn danger" onClick={() => onRemoveTeacher(team, member)}>إزالة</button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
             <div className="add-member-row">
@@ -591,6 +648,11 @@ function TeamsTab({ teams, unassignedTeachers, addTeacherPick, setAddTeacherPick
         .team-card-header h3 { margin: 0 0 4px 0; color: var(--text-primary); font-size: 1.15rem; }
         .team-leader-line { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 0.85rem; }
         .gold-icon { color: var(--gold); }
+        .muted-icon { color: var(--text-secondary); }
+        .team-leader-line.co { margin-top: 2px; font-size: 0.8rem; color: var(--text-muted); }
+        .role-chip { font-size: 0.65rem; padding: 2px 7px; border-radius: 10px; font-weight: bold; }
+        .role-chip.primary { background: rgba(189,168,120,0.18); color: var(--gold); }
+        .role-chip.co { background: rgba(148,163,184,0.18); color: var(--text-secondary); }
         .team-card-actions { display: flex; gap: 6px; }
         .icon-btn { background: transparent; border: 1px solid var(--border); padding: 6px; border-radius: 6px; cursor: pointer; color: var(--text-secondary); }
         .icon-btn:hover { background: var(--bg-hover); }
@@ -605,7 +667,7 @@ function TeamsTab({ teams, unassignedTeachers, addTeacherPick, setAddTeacherPick
         .billing-course_price { background: rgba(189,168,120,0.15); color: var(--gold); }
         .billing-percentage { background: rgba(59,130,246,0.15); color: #3b82f6; }
         .billing-new_student { background: rgba(34,197,94,0.15); color: #22c55e; }
-        .member-actions { display: flex; gap: 8px; }
+        .member-actions { display: flex; gap: 8px; flex-wrap: wrap; }
         .link-btn { background: none; border: none; color: var(--text-muted); font-size: 0.78rem; cursor: pointer; text-decoration: underline; padding: 0; font-family: inherit; }
         .link-btn:hover { color: var(--gold); }
         .link-btn.danger:hover { color: #ef4444; }

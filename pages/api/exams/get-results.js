@@ -11,7 +11,7 @@ export default async (req, res) => {
     // 1. جلب المحاولة أولاً لمعرفة معرف الامتحان (للتحقق من الصلاحية)
     const { data: attempt, error: attError } = await supabase
       .from('user_attempts')
-      .select('id, score, percentage, status, is_published, question_order, user_id, exam_id, exams ( id, title )')
+      .select('id, score, percentage, status, is_published, question_order, user_id, exam_id, answers_data, exams ( id, title, essay_auto_reveal )')
       .eq('id', attemptId)
       .single();
 
@@ -54,12 +54,21 @@ export default async (req, res) => {
       .select(`id, question_text, image_file_id, question_type, max_score, model_answer, explanation, options ( id, option_text, is_correct )`)
       .eq('exam_id', attempt.exam_id);
 
-    const { data: userAnswers } = await supabase.from('user_answers')
-      .select('question_id, selected_option_id, is_correct, text_answer, earned_score, teacher_feedback')
-      .eq('attempt_id', attemptId);
-
+    // ✅ الامتحانات الجديدة (answers_storage_version = 2) بتخزن كل إجابات الطالب جوه
+    //    نفس صف المحاولة (answers_data)، فمفيش داعي نستعلم على user_answers خالص.
+    //    الامتحانات القديمة تفضل بنفس السلوك الأصلي تماماً.
     const userAnsMap = new Map();
-    userAnswers?.forEach(ans => userAnsMap.set(ans.question_id, ans));
+    if (attempt.answers_data) {
+        Object.entries(attempt.answers_data).forEach(([qId, ans]) => {
+            userAnsMap.set(Number(qId), ans);
+        });
+    } else {
+        const { data: userAnswers } = await supabase.from('user_answers')
+          .select('question_id, selected_option_id, is_correct, text_answer, earned_score, teacher_feedback')
+          .eq('attempt_id', attemptId);
+
+        userAnswers?.forEach(ans => userAnsMap.set(ans.question_id, ans));
+    }
 
     // 6. إعادة ترتيب الأسئلة حسب الترتيب العشوائي الذي ظهر للطالب
     const orderedQuestions = [];
@@ -75,11 +84,29 @@ export default async (req, res) => {
     const mcqQuestions = orderedQuestions.filter(q => q.question_type !== 'essay');
     const essayQuestions = orderedQuestions.filter(q => q.question_type === 'essay');
 
+    // ✅ وضع "الإجابة النموذجية التلقائية": المقالي للمراجعة الذاتية فقط ولا يدخل في الدرجة،
+    //    فلازم الإجمالي المعروض (x/y) يعتمد على الاختياري فقط عشان يطابق الدرجة المسجلة فعلاً.
+    const essayAutoReveal = attempt.exams?.essay_auto_reveal === true;
+
     // ✅ إجمالي النقاط القصوى للامتحان كاملاً: كل سؤال اختياري = نقطة واحدة + مجموع الدرجة العظمى لكل سؤال مقالي
-    const totalPoints = mcqQuestions.length + essayQuestions.reduce((sum, q) => sum + (parseFloat(q.max_score) || 1), 0);
+    const totalPoints = essayAutoReveal
+        ? mcqQuestions.length
+        : mcqQuestions.length + essayQuestions.reduce((sum, q) => sum + (parseFloat(q.max_score) || 1), 0);
 
     const finalQuestions = orderedQuestions.map(q => {
         const ans = userAnsMap.get(q.id);
+
+        if (q.question_type === 'essay' && essayAutoReveal) {
+            // ✅ مراجعة ذاتية: نعرض إجابة الطالب + الإجابة النموذجية بدون درجة (التطبيق بيعرضها "— / N")
+            return {
+                ...q,
+                user_answer: ans || null,
+                earned_score: null,
+                teacher_feedback: null,
+                needs_manual_grading: false,
+                is_self_review: true
+            };
+        }
 
         if (q.question_type === 'essay') {
             return {

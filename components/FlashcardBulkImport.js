@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { IcoClipboard, IcoCheck, IcoX, IcoTrash, IcoAlert, IcoImage, IcoClock } from './Icons';
 import useImageResizeUpload, { isAllowedImage, MAX_INPUT_BYTES } from '../hooks/useImageResizeUpload'; // 🖼️ Step 10
 
 // ============================================================
@@ -75,7 +76,7 @@ export default function FlashcardBulkImport({ existingCount = 0, maxCards = 500,
     <div className="bi-overlay" onClick={onClose}>
       <div className="bi-box" onClick={e => e.stopPropagation()}>
         <div className="bi-head">
-          <h3>📋 استيراد بطاقات من نص</h3>
+          <h3><IcoClipboard /> استيراد بطاقات من نص</h3>
           <button type="button" className="bi-x" onClick={onClose}>✕</button>
         </div>
 
@@ -102,10 +103,10 @@ export default function FlashcardBulkImport({ existingCount = 0, maxCards = 500,
         ) : (
           <>
             <div className="summary">
-              <span className="ok">✔ {validRows.length} صالحة</span>
+              <span className="ok"><IcoCheck strokeWidth={2.5} /> {validRows.length} صالحة</span>
               {invalidCount > 0 && (
                 <span className="bad">
-                  ✖ {invalidCount} ناقصة
+                  <span><IcoX strokeWidth={2.5} /> {invalidCount} ناقصة</span>
                   <button type="button" className="link" onClick={removeInvalid}>حذف الناقصة</button>
                 </span>
               )}
@@ -129,7 +130,7 @@ export default function FlashcardBulkImport({ existingCount = 0, maxCards = 500,
                         <td><input value={r.back} onChange={e => updateRow(r.key, { back: e.target.value })} />
                           {problem && <div className="problem">{problem}</div>}
                         </td>
-                        <td><button type="button" className="del" title="حذف الصف" onClick={() => removeRow(r.key)}>🗑</button></td>
+                        <td><button type="button" className="del" title="حذف الصف" onClick={() => removeRow(r.key)}><IcoTrash size={16} /></button></td>
                       </tr>
                     );
                   })}
@@ -148,10 +149,10 @@ export default function FlashcardBulkImport({ existingCount = 0, maxCards = 500,
               </label>
               {mode === 'replace' && existingCount > 0 && (
                 <div className="warn">
-                  ⚠️ البطاقات الحالية ستُحذف عند الحفظ، وسيفقد الطلاب تقدّمهم المحلي فيها.
+                  <IcoAlert /> البطاقات الحالية ستُحذف عند الحفظ، وسيفقد الطلاب تقدّمهم المحلي فيها.
                 </div>
               )}
-              {overLimit && <div className="warn">⚠️ الإجمالي ({total}) يتجاوز الحد الأقصى ({maxCards} بطاقة).</div>}
+              {overLimit && <div className="warn"><IcoAlert /> الإجمالي ({total}) يتجاوز الحد الأقصى ({maxCards} بطاقة).</div>}
             </div>
 
             <div className="bi-actions">
@@ -214,7 +215,7 @@ export default function FlashcardBulkImport({ existingCount = 0, maxCards = 500,
 // - فشل الرفع لا يُلغي الباقي: تظهر «إعادة المحاولة» لكل ملف فاشل أو للكل.
 // - البطاقات تُضاف للمحرر فقط — ما زالت تحتاج «حفظ» (ويجب ملء الجهة الأخرى قبل الحفظ).
 // ============================================================
-const STATUS_LABEL = { queued: 'في الانتظار', resizing: 'جاري التصغير...', uploading: 'جاري الرفع...', done: 'تم ✔', error: 'فشل' };
+const STATUS_LABEL = { queued: 'في الانتظار', resizing: 'جاري التصغير...', uploading: 'جاري الرفع...', done: 'تم', error: 'فشل' };
 
 export function FlashcardBulkImageImport({ existingCount = 0, maxCards = 500, canManage = true, deniedMessage = '', onImport, onClose }) {
   const [side, setSide] = useState('front'); // 'front' | 'back'
@@ -258,7 +259,7 @@ export function FlashcardBulkImageImport({ existingCount = 0, maxCards = 500, ca
     <div className="bi-overlay" onClick={requestClose}>
       <div className="bi-box" onClick={e => e.stopPropagation()}>
         <div className="bi-head">
-          <h3>🖼️ استيراد صور (بطاقة لكل صورة)</h3>
+          <h3><IcoImage /> استيراد صور (بطاقة لكل صورة)</h3>
           <button type="button" className="bi-x" onClick={requestClose}>✕</button>
         </div>
 
@@ -286,11 +287,11 @@ export function FlashcardBulkImageImport({ existingCount = 0, maxCards = 500, ca
         {items.length > 0 && (
           <>
             <div className="summary">
-              <span className="ok">✔ {stats.done} / {stats.total}</span>
-              {busy && <span className="info">⏳ {stats.active} قيد المعالجة</span>}
+              <span className="ok"><IcoCheck strokeWidth={2.5} /> {stats.done} / {stats.total}</span>
+              {busy && <span className="info"><IcoClock /> {stats.active} قيد المعالجة</span>}
               {stats.failed > 0 && (
                 <span className="bad">
-                  ✖ {stats.failed} فشلت
+                  <span><IcoX strokeWidth={2.5} /> {stats.failed} فشلت</span>
                   <button type="button" className="link" onClick={retryFailed}>إعادة محاولة الكل</button>
                 </span>
               )}
@@ -306,7 +307,7 @@ export function FlashcardBulkImageImport({ existingCount = 0, maxCards = 500, ca
                   </div>
                   {it.status === 'error' && <button type="button" className="mini" onClick={() => retry(it.id)}>↻ إعادة</button>}
                   {(it.status === 'done' || it.status === 'error' || it.status === 'queued') && (
-                    <button type="button" className="del" title="إزالة" onClick={() => remove(it.id)}>🗑</button>
+                    <button type="button" className="del" title="إزالة" onClick={() => remove(it.id)}><IcoTrash size={16} /></button>
                   )}
                 </div>
               ))}
