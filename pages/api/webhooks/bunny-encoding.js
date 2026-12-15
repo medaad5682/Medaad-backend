@@ -61,6 +61,7 @@ import { supabase } from '../../../lib/core/supabaseClient';
 import { sendToTopicOrThrow } from '../../../lib/push/pushService'; // ✅ لإرسال إشعار الطلاب بمجرد اكتمال التشفير فعلياً (FCM + HMS)
 import crypto from 'crypto';
 import { createUploadLogger } from '../../../lib/media/uploadLogger';
+import { invalidateVideoLinks } from '../../../lib/cache/videoLinkCache'; // 🎬 مسح كاش روابط التشغيل عند تغيّر حالة التشفير
 
 // ✅ تعطيل bodyParser حتى نقرأ الجسم الخام للتحقق من التوقيع
 export const config = {
@@ -260,6 +261,11 @@ export default async function handler(req, res) {
     log.error('classify-event', 'Missing VideoGuid in payload — rejecting');
     return res.status(400).json({ error: 'Missing VideoGuid' });
   }
+
+  // 🎬 أي حدث تشفير (بدء / اكتمال دقة / اكتمال كامل) يعني أن قائمة الجودات على Bunny تغيّرت،
+  // فنمسح الروابط المكاشة لهذا الفيديو حتى لا يثبت رد ناقص الجودات حتى 20 ساعة.
+  // (الكاش في ذاكرة كل instance؛ على أكثر من instance يمسح هذا الـ instance فقط)
+  invalidateVideoLinks(bunnyVideoId);
 
   // ── 7. جلب الفيديو من DB بواسطة bunny_video_id ───────────────
   // ✅ نجلب أيضاً title, chapter_id, notify_students حتى نتمكن من إرسال
