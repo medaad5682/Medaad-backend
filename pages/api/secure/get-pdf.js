@@ -24,29 +24,22 @@ const handler = async (req, res) => {
   }
 
   try {
-    // 1 + 2. التحقق الأمني (Haras) وجلب بيانات الملف بالتوازي (لنعرف الاسم للّوج حتى لو الطلب مرفوض)
-    const [hasAccess, { data: pdfDoc, error }] = await Promise.all([
-      checkUserAccess(req, pdfId, 'pdf'),
-      // ✅ [FIX F-13] جلب حقل content_hash من قاعدة البيانات
-      supabase
-        .from('pdfs')
-        .select('file_path, title, content_hash')
-        .eq('id', pdfId)
-        .maybeSingle(),
-    ]);
-
-    // 📝 سطر واحد لكل ملف مطلوب: الـ id + الاسم + المستخدم + النتيجة
-    const userId = req.headers['x-user-id'] || 'unknown';
-    const rangeTag = (req.headers.range || req.headers['x-alt-range']) ? ' (range)' : '';
-    const fileName = pdfDoc?.title ?? (error ? `DB_ERROR: ${error.message}` : 'غير موجود في الداتابيز');
-    const status = !hasAccess ? '⛔ مرفوض' : (!pdfDoc ? '❓ غير موجود' : '✅ مسموح');
-    console.log(`${apiName} 📄 id=${pdfId} | name="${fileName}" | user=${userId} | ${status}${rangeTag}`);
-
+    // 1. التحقق الأمني (Haras)
+    const hasAccess = await checkUserAccess(req, pdfId, 'pdf');
+    
     if (!hasAccess) {
         console.warn(`${apiName} ⛔ Access Denied for PDF: ${pdfId}`);
         res.setHeader('Cache-Control', 'no-store'); 
         return res.status(403).json({ message: "Access Denied" });
     }
+
+    // 2. جلب مسار الملف من الداتا بيز
+    // ✅ [FIX F-13] جلب حقل content_hash من قاعدة البيانات
+    const { data: pdfDoc, error } = await supabase
+      .from('pdfs')
+      .select('file_path, title, content_hash')
+      .eq('id', pdfId)
+      .single();
 
     if (error || !pdfDoc) {
       return res.status(404).json({ message: "File info not found" });
