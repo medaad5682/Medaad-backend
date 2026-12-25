@@ -77,6 +77,7 @@ export default async (req, res) => {
       .update({
         password: hashedPassword,
         jwt_token: null,
+        windows_jwt_token: null, // تغيير كلمة المرور يخرّج الموبايل والويندوز معاً
         failed_attempts: 0,
         lockout_until: null,
       })

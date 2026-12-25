@@ -131,14 +131,18 @@ export default async function handler(req, res) {
 
         // 5. 📱 بيانات الجهاز المرتبط (البصمة + التفاصيل اللي سجلها التطبيق عند الدخول)
         //    لو عمود device_info لسه مش متضاف (قبل تشغيل الـ migration) نرجع للبصمة فقط.
-        let device = null;
+        //    🪟📱 لكل حساب بصمتين مستقلتين: موبايل (fingerprint/device_info)
+        //    وويندوز (windows_fingerprint/windows_device_info).
+        let device = null;          // الموبايل (الاسم القديم محفوظ للتوافق)
+        let windowsDevice = null;   // الويندوز
         {
           let devRes = await supabase
             .from('devices')
-            .select('fingerprint, device_info')
+            .select('fingerprint, device_info, windows_fingerprint, windows_device_info')
             .eq('user_id', get_details_for_user)
             .maybeSingle();
           if (devRes.error) {
+            // أعمدة الويندوز لسه مش متضافة (قبل تشغيل sql/windows_device_fingerprint.sql)
             devRes = await supabase
               .from('devices')
               .select('fingerprint')
@@ -146,10 +150,18 @@ export default async function handler(req, res) {
               .maybeSingle();
           }
           if (devRes.data) {
-            device = {
-              fingerprint: devRes.data.fingerprint,
-              info: devRes.data.device_info || null
-            };
+            if (devRes.data.fingerprint) {
+              device = {
+                fingerprint: devRes.data.fingerprint,
+                info: devRes.data.device_info || null
+              };
+            }
+            if (devRes.data.windows_fingerprint) {
+              windowsDevice = {
+                fingerprint: devRes.data.windows_fingerprint,
+                info: devRes.data.windows_device_info || null
+              };
+            }
           }
         }
 
@@ -158,7 +170,8 @@ export default async function handler(req, res) {
           subjects: userSubjects || [],
           available_courses: availableCourses, // القائمة المتوافقة مع الـ Select في الفرونت
           available_subjects: availableSubjects,
-          device
+          device,
+          windows_device: windowsDevice
         });
 
       } catch (err) {
@@ -205,6 +218,28 @@ export default async function handler(req, res) {
 
         students = rpcData?.students || [];
         total = Number(rpcData?.total) || 0;
+
+        // 🪟📱 نعرض حالة الجهازين (موبايل/ويندوز) في الجدول: الـ RPC بيرجّع device_id
+        //    (بصمة الموبايل القديمة) فقط، فبنجيب الاتنين بطلب واحد لصفحة الطلاب الحالية.
+        //    ملاحظة: لو أعمدة الويندوز لسه مش متضافة (قبل الـ migration) نسيب القيم زي ما رجعت.
+        const pageIds = students.map(s => s.id).filter(v => v !== undefined && v !== null);
+        if (pageIds.length > 0) {
+          const { data: devRows, error: devRowsErr } = await supabase
+            .from('devices')
+            .select('user_id, fingerprint, windows_fingerprint')
+            .in('user_id', pageIds);
+          if (!devRowsErr) {
+            const devByUser = new Map((devRows || []).map(d => [String(d.user_id), d]));
+            students = students.map(s => {
+              const d = devByUser.get(String(s.id));
+              return {
+                ...s,
+                device_id: d?.fingerprint || null,
+                windows_device_id: d?.windows_fingerprint || null
+              };
+            });
+          }
+        }
       }
 
       return res.status(200).json({
@@ -242,24 +277,60 @@ export default async function handler(req, res) {
           successMessage = 'تم فك الحظر بنجاح';
           break;
 
-        // 2. تصفير الجهاز
-        case 'reset_device':
-          const { error: resetErr } = await supabase
-              .from('devices')
-              .delete()
-              .in('user_id', targetIds);
-          if (resetErr) throw resetErr;
+        // 2. تصفير الجهاز — device_target: 'all' (الاتنين، الافتراضي) | 'mobile' | 'windows'
+        case 'reset_device': {
+          if (!targetIds.length) return res.status(400).json({ error: 'لم يتم تحديد مستخدمين' });
 
-          // ✅ إبطال توكن الدخول (JWT) أيضاً حتى يتم تسجيل خروج التطبيق فوراً
+          const deviceTarget = ['all', 'mobile', 'windows'].includes(req.body.device_target)
+            ? req.body.device_target
+            : 'all';
+
+          // أ) نصفّر البصمة المطلوبة (وتفاصيلها) من جدول devices
+          if (deviceTarget === 'all') {
+            const { error: resetErr } = await supabase
+                .from('devices')
+                .delete()
+                .in('user_id', targetIds);
+            if (resetErr) throw resetErr;
+          } else {
+            const deviceUpdate = deviceTarget === 'mobile'
+              ? { fingerprint: null, device_info: null }
+              : { windows_fingerprint: null, windows_device_info: null };
+            const { error: resetErr } = await supabase
+                .from('devices')
+                .update(deviceUpdate)
+                .in('user_id', targetIds);
+            if (resetErr) throw resetErr;
+
+            // لو الصف بقى فاضي من الاتنين نحذفه (نظافة الجدول)
+            await supabase
+                .from('devices')
+                .delete()
+                .in('user_id', targetIds)
+                .is('fingerprint', null)
+                .is('windows_fingerprint', null);
+          }
+
+          // ب) ✅ إبطال توكن الدخول (JWT) للمنصة المصفّرة حتى يتم تسجيل خروج التطبيق فوراً
           // بدون هذا، يبقى التطبيق القديم يعمل بتوكن صالح رغم حذف بصمة الجهاز
+          const tokenUpdate = deviceTarget === 'all'
+            ? { jwt_token: null, windows_jwt_token: null }
+            : deviceTarget === 'mobile'
+              ? { jwt_token: null }
+              : { windows_jwt_token: null };
           const { error: tokenClearErr } = await supabase
               .from('users')
-              .update({ jwt_token: null })
+              .update(tokenUpdate)
               .in('id', targetIds);
           if (tokenClearErr) throw tokenClearErr;
 
-          successMessage = 'تم تصفير الأجهزة المرتبطة وتسجيل خروج التطبيق';
+          successMessage = deviceTarget === 'all'
+            ? 'تم تصفير بصمة الموبايل والويندوز وتسجيل الخروج من الاتنين'
+            : deviceTarget === 'mobile'
+              ? 'تم تصفير بصمة الموبايل وتسجيل خروج تطبيق الموبايل'
+              : 'تم تصفير بصمة الويندوز وتسجيل خروج تطبيق الويندوز';
           break;
+        }
 
         // 3. حذف مستخدم
         case 'delete_user':

@@ -263,10 +263,24 @@ export default function SuperSettings() {
   };
 
   // 🆕 خطوة 20: أسماء المنصات (android / ios / huawei)
+  // 🪟 أضيفت windows (كانت بتظهر باسم الايفون بالغلط)
   const platformShortName = (platform) =>
-    platform === 'android' ? 'الاندرويد' : platform === 'huawei' ? 'هواوي' : 'الايفون';
+    platform === 'android' ? 'الاندرويد' : platform === 'huawei' ? 'هواوي' : platform === 'windows' ? 'الويندوز' : 'الايفون';
   const platformTitle = (platform) =>
-    platform === 'android' ? '🤖 إعدادات Android' : platform === 'huawei' ? '🔶 إعدادات Huawei (AppGallery)' : '🍎 إعدادات iOS';
+    platform === 'android' ? '🤖 إعدادات Android'
+      : platform === 'huawei' ? '🔶 إعدادات Huawei (AppGallery)'
+      : platform === 'windows' ? '🪟 إعدادات Windows (تطبيق الكمبيوتر)'
+      : '🍎 إعدادات iOS';
+
+  // الترتيب في اللوحة: ثابت (Android → iOS → Huawei → Windows) بغض النظر عن ترتيب الـ API
+  const PLATFORM_ORDER = ['android', 'ios', 'huawei', 'windows'];
+  const sortedVersionEntries = versions
+    .map((ver, index) => ({ ver, index }))
+    .sort((a, b) => {
+      const ai = PLATFORM_ORDER.indexOf(a.ver.platform);
+      const bi = PLATFORM_ORDER.indexOf(b.ver.platform);
+      return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+    });
 
   // 🆕 إنشاء صف إصدارات هواوي من اللوحة (بدون SQL)
   const createPlatformVersion = async (platform) => {
@@ -698,7 +712,7 @@ export default function SuperSettings() {
               </div>
             </div>
 
-            {versions.map((ver, index) => (
+            {sortedVersionEntries.map(({ ver, index }) => (
               <div key={ver.id || index} className="card">
                 <div className="card-header" style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
                   <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -729,14 +743,29 @@ export default function SuperSettings() {
                   </div>
 
                   <div className="form-group mt-3">
-                    <label>رابط المتجر (Store URL){ver.platform === 'huawei' ? ' - رابط التطبيق في AppGallery' : ''}</label>
+                    <label>
+                      {ver.platform === 'windows' ? 'رابط تحميل النسخة الجديدة (Installer)' : 'رابط المتجر (Store URL)'}
+                      {ver.platform === 'huawei' ? ' - رابط التطبيق في AppGallery' : ''}
+                    </label>
                     <input 
                       type="text" 
                       className="input-field ltr"
                       value={ver.store_url || ''}
                       onChange={(e) => handleVersionChange(index, 'store_url', e.target.value)}
                     />
+                    {ver.platform === 'windows' && (
+                      <p className="field-hint">
+                        رابط مباشر لملف التثبيت (.exe / .msix) أو صفحة التحميل. يفتحه التطبيق في المتصفح عند الضغط على «تحديث الآن».
+                      </p>
+                    )}
                   </div>
+
+                  {ver.platform === 'windows' && (
+                    <p className="field-hint" style={{ marginTop: 12 }}>
+                      التطبيق يقارن إصداره الحالي بالقيم دي عند كل تشغيل: أقل من «الحد الأدنى» أو «إجبار» مفعل = تحديث إجباري (لا يمكن تخطيه)،
+                      وأقل من «الإصدار الحالي» فقط = تحديث اختياري. القيمة 0.0.0 تعني «لا يوجد تحديث».
+                    </p>
+                  )}
 
                   <div className="form-group mt-3">
                     <label>رسالة التحديث للمستخدم</label>
@@ -794,11 +823,35 @@ export default function SuperSettings() {
               </div>
             )}
 
+            {/* 🪟 صف إصدارات الويندوز غير موجود بعد: إنشاؤه بضغطة واحدة */}
+            {versions.length > 0 && !versions.some((v) => v.platform === 'windows') && (
+              <div className="card">
+                <div className="card-header">
+                  <h3 style={{ margin: 0 }}>{platformTitle('windows')}</h3>
+                </div>
+                <div className="card-body">
+                  <p style={{ marginTop: 0 }}>
+                    لم يتم إعداد تحديثات تطبيق الويندوز بعد. بعد الإنشاء تقدر تتحكم في الإصدار الحالي والحد الأدنى
+                    والتحديث الإجباري ورابط التحميل. لن يظهر تحديث لأحد حتى تضبط الإصدار والرابط وتحفظ.
+                  </p>
+                  <button
+                    type="button"
+                    className="save-btn small-action"
+                    disabled={loadingVersions}
+                    onClick={() => createPlatformVersion('windows')}
+                  >
+                    {loadingVersions ? 'جاري الإنشاء...' : 'إنشاء إعدادات الويندوز'}
+                  </button>
+                </div>
+              </div>
+            )}
+
           </div>
         )}
       </div>
 
       <style jsx>{`
+        .field-hint { margin: 8px 0 0; color: var(--text-muted); font-size: 0.82rem; line-height: 1.7; }
         .settings-container { max-width: 900px; margin: 0 auto; padding-bottom: 80px; }
         
         /* ── HEADERS ── */

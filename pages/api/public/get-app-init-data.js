@@ -76,7 +76,7 @@ export default async (req, res) => {
        // (created_at, is_admin, devices(fingerprint) مضافة لتسخين كاش المستخدم — لا تُرسل للتطبيق)
        const { data: user } = await supabase
           .from('users')
-          .select('id, first_name, username, phone, email, is_blocked, jwt_token, role, teacher_profile_id, created_at, is_admin, devices(fingerprint)')
+          .select('id, first_name, username, phone, email, is_blocked, jwt_token, windows_jwt_token, role, teacher_profile_id, created_at, is_admin, devices(fingerprint, windows_fingerprint)')
           .eq('id', userId)
           .single();
 

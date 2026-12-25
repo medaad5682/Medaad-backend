@@ -5,7 +5,7 @@ import { useBunnyUploadQueue } from '../../../hooks/useBunnyUploadQueue';
 import UploadQueueWidget from '../../../components/UploadQueueWidget';
 import FlashcardDeckEditor from '../../../components/FlashcardDeckEditor'; // 🗂️ محرر مجموعات الفلاش كاردس
 import ExamJsonImport from '../../../components/ExamJsonImport'; // 📥 استيراد أسئلة الامتحان من JSON (برومبت AI + صور Base64)
-import WatermarkEditor from '../../../components/WatermarkEditor'; // 💧 محرر العلامة المائية (كورس / مادة)
+import ContentSettingsEditor from '../../../components/ContentSettingsEditor'; // ⚙️ إعدادات المحتوى: العلامة المائية + منصة التشغيل (كورس / مادة)
 import { IcoDroplet } from '../../../components/Icons';
 
 // --- أيقونات SVG (محدثة لتتوافق مع الألوان الديناميكية) ---
@@ -99,7 +99,7 @@ export default function ContentManager() {
   // Exam Editor
   const [showExamSidebar, setShowExamSidebar] = useState(false);
   const [showJsonImport, setShowJsonImport] = useState(false); // 📥 مودال استيراد الأسئلة من JSON
-  const [watermarkEditor, setWatermarkEditor] = useState(null); // 💧 { level: 'course'|'subject', id, title }
+  const [contentSettingsEditor, setContentSettingsEditor] = useState(null); // ⚙️ { level: 'course'|'subject', id, title }
   const [examForm, setExamForm] = useState({ id: null, title: '', duration: 30, requiresName: true, randQ: true, randO: true, startTime: '', endTime: '', questions: [], notifyStudents: false, allowRetake: false, essayAutoReveal: false });
   const [currentQ, setCurrentQ] = useState({ id: null, text: '', image: null, questionType: 'mcq', maxScore: 1, modelAnswer: '', explanation: '', options: ['', '', '', ''], correctIndex: 0 });
   const [editingQIndex, setEditingQIndex] = useState(-1);
@@ -939,8 +939,8 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
               {selectedSubject && !selectedChapter && <button className="btn-secondary edit" onClick={() => openModal('edit_subject', selectedSubject)}>{Icons.edit} تعديل المادة</button>}
               {selectedCourse && !selectedSubject && <button className="btn-secondary edit" onClick={() => openModal('edit_course', selectedCourse)}>{Icons.edit} تعديل الكورس</button>}
               {/* 💧 العلامة المائية: على مستوى الكورس أو المادة */}
-              {selectedCourse && !selectedSubject && <button className="btn-secondary edit" onClick={() => setWatermarkEditor({ level: 'course', id: selectedCourse.id, title: selectedCourse.title })}><IcoDroplet /> العلامة المائية للكورس</button>}
-              {selectedSubject && !selectedChapter && <button className="btn-secondary edit" onClick={() => setWatermarkEditor({ level: 'subject', id: selectedSubject.id, title: selectedSubject.title })}><IcoDroplet /> العلامة المائية للمادة</button>}
+              {selectedCourse && !selectedSubject && <button className="btn-secondary edit" onClick={() => setContentSettingsEditor({ level: 'course', id: selectedCourse.id, title: selectedCourse.title })}><IcoDroplet /> إعدادات المحتوى (الكورس)</button>}
+              {selectedSubject && !selectedChapter && <button className="btn-secondary edit" onClick={() => setContentSettingsEditor({ level: 'subject', id: selectedSubject.id, title: selectedSubject.title })}><IcoDroplet /> إعدادات المحتوى (المادة)</button>}
               
               {/* Add/Back Buttons */}
               {!selectedCourse && <button className="btn-primary" onClick={() => openModal('add_course')}>{Icons.add} كورس جديد</button>}
@@ -1530,15 +1530,15 @@ const fetchMediaViews = async (mediaId, mediaTitle, pageNum = 1) => {
       )}
       
 
-      {/* 💧 Watermark Editor */}
-      {watermarkEditor && (
-          <WatermarkEditor
-              key={`${watermarkEditor.level}-${watermarkEditor.id}`}
-              level={watermarkEditor.level}
-              id={watermarkEditor.id}
-              title={watermarkEditor.title}
+      {/* ⚙️ Content Settings Editor (watermark + windows/mobile platform access) */}
+      {contentSettingsEditor && (
+          <ContentSettingsEditor
+              key={`${contentSettingsEditor.level}-${contentSettingsEditor.id}`}
+              level={contentSettingsEditor.level}
+              id={contentSettingsEditor.id}
+              title={contentSettingsEditor.title}
               onSaved={() => { showAlert('success', 'تم حفظ إعدادات العلامة المائية'); refreshView(); }}
-              onClose={() => setWatermarkEditor(null)}
+              onClose={() => setContentSettingsEditor(null)}
           />
       )}
 

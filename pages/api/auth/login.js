@@ -99,9 +99,12 @@ export default async (req, res) => {
     }
 
     // 5. إدارة بصمة الجهاز (Device Lock)
+    // 🔒 قفل جهاز واحد للحساب كله (موبايل أو ويندوز، أيهما سبق). أول جهاز
+    //    يسجل دخول (موبايل أو ويندوز) هو اللي بيتربط بالحساب؛ أي جهاز تاني
+    //    مختلف - حتى لو منصة مختلفة - بيترفض.
     const { data: deviceData } = await supabase
       .from('devices')
-      .select('fingerprint')
+      .select('fingerprint, windows_fingerprint')
       .eq('user_id', user.id)
       .maybeSingle();
 
@@ -112,14 +115,24 @@ export default async (req, res) => {
       userAgent: req.headers['user-agent'],
     });
 
-    if (deviceData) {
-      // إذا كان الجهاز مسجلاً مسبقاً، يجب أن يتطابق
+    const DEVICE_LOCK_MESSAGE = 'لا يمكن تسجيل الدخول من هذا الجهاز. الحساب مرتبط بجهاز آخر.';
+
+    if (deviceData && deviceData.fingerprint) {
+      // إذا كان جهاز موبايل مسجلاً مسبقاً، يجب أن يتطابق
       if (deviceData.fingerprint !== deviceId) {
-        return res.status(403).json({ 
-          success: false, 
-          message: 'لا يمكن الدخول من هذا الجهاز. الحساب مرتبط بجهاز آخر.' 
-        });
+        return res.status(403).json({ success: false, message: DEVICE_LOCK_MESSAGE });
       }
+    } else if (deviceData && deviceData.windows_fingerprint) {
+      // 🔒 الحساب مربوط بالفعل بجهاز ويندوز - نرفض تسجيل دخول الموبايل من جهاز مختلف
+      return res.status(403).json({ success: false, message: DEVICE_LOCK_MESSAGE });
+    } else if (deviceData) {
+      // صف الأجهزة موجود لكن فاضي من الاتنين (مثلاً بعد تصفير إداري):
+      // نسجل بصمة الموبايل لأول مرة.
+      const { error: linkErr } = await supabase
+        .from('devices')
+        .update({ fingerprint: deviceId })
+        .eq('user_id', user.id);
+      if (linkErr) throw linkErr;
     } else {
       // تسجيل الجهاز لأول مرة (بدون device_info عمداً: لو العمود لسه مش متضاف
       // ما نكسرش قفل الجهاز - التفاصيل بتتحفظ في خطوة منفصلة تحت)

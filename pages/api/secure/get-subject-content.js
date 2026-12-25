@@ -5,6 +5,7 @@ import { checkSubjectAccess } from '../../../lib/access/accessCache'; // 🗄️
 import { getSetting } from '../../../lib/cache/appSettingsCache'; // ⚙️ كاش الإعدادات (التحكم: cacheConfig.js)
 import { withRateLimit } from '../../../lib/core/withRateLimit'; // 🚦 Rate limit per user (lib/core/rateLimitPolicies.js)
 import { resolveWatermark } from '../../../lib/content/watermarkHelper'; // 💧 العلامة المائية (المادة ← الكورس ← الافتراضي)
+import { getEffectivePlatformAccessForSubject, isMobileAllowed } from '../../../lib/content/platformAccessHelper'; // 🪟📱 منصة التشغيل المسموحة
 
 const handler = async (req, res) => {
   if (req.method !== 'GET') return res.status(405).json({ message: 'Method Not Allowed' });
@@ -38,6 +39,15 @@ const handler = async (req, res) => {
       return res.status(403).json({
         error: sawExpiredRow ? 'Your access to this content has expired' : 'You do not own this content',
         reason: sawExpiredRow ? 'expired' : 'not_owned'
+      });
+    }
+
+    // 🪟📱 المادة دي "ويندوز فقط"؟ (إعداد المدرس في لوحة التحكم)
+    const platformAccess = await getEffectivePlatformAccessForSubject(subjectId);
+    if (!isMobileAllowed(platformAccess)) {
+      return res.status(403).json({
+        error: 'This content is only available on the Windows version of the app',
+        reason: 'windows_only'
       });
     }
 

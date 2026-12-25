@@ -10,7 +10,7 @@ import { supabase } from '../../../../lib/core/supabaseClient';
 import { requireSuperAdmin } from '../../../../lib/auth/dashboardHelper';
 import { invalidateAppVersions } from '../../../../lib/cache/appVersionCache'; // 📱 إبطال كاش check-version
 
-const PLATFORMS = ['android', 'ios', 'huawei'];
+const PLATFORMS = ['android', 'ios', 'huawei', 'windows']; // 🪟 أضيفت windows
 const VERSION_REGEX = /^\d+(\.\d+){0,3}$/;
 const URL_REGEX = /^[a-z][a-z0-9+.-]*:\/\/\S+$/i; // أي سكيم (https / market / appmarket ...)
 const DEFAULT_MESSAGE = 'يوجد تحديث جديد يتضمن تحسينات.';

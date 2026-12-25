@@ -2,22 +2,35 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { IcoPlay, IcoDroplet, IcoFilm, IcoFile } from './Icons';
 
 // ============================================================
-// 💧 محرر العلامة المائية (لوحة المدرس)
+// ⚙️ إعدادات المحتوى (لوحة المدرس) — العلامة المائية + منصة التشغيل
 // ------------------------------------------------------------
+// (كان اسمه WatermarkEditor؛ اتوسّع ليشمل تبويب "الويندوز" فيصبح زر واحد
+// مشترك بدل زرين منفصلين في content.js)
+//
 // - يعمل على مستوى الكورس (level="course") أو المادة (level="subject")
-// - لكل نوع (فيديو / PDF) إعداد مستقل. في المادة: مفتاح "اتبع الكورس" لكل نوع.
-//   التجاوز يكون "بلوك كامل": لما تقفل "اتبع الكورس" بتعدّل مجموعة حقول كاملة
-//   (تبدأ بقيم الكورس الحالية) ولا يتم دمج أي حقل من الكورس بعد ذلك.
-// - يحمّل ويحفظ عبر /api/dashboard/teacher/watermark
+// - تبويب العلامة المائية (فيديو/PDF): لكل نوع إعداد مستقل. في المادة: مفتاح
+//   "اتبع الكورس" لكل نوع. التجاوز يكون "بلوك كامل" — لما تقفل "اتبع الكورس"
+//   بتعدّل مجموعة حقول كاملة (تبدأ بقيم الكورس الحالية) ولا يتم دمج أي حقل
+//   من الكورس بعد ذلك. يحمّل ويحفظ عبر /api/dashboard/teacher/watermark
+// - تبويب الويندوز: قيمة واحدة (both / windows_only / mobile_only)، وفي
+//   المادة مفتاح "اتبع الكورس" مماثل. له زر حفظ خاص به (مستقل عن حفظ
+//   العلامة المائية) — يحمّل ويحفظ عبر /api/dashboard/teacher/platform-access
 // - الألوان من متغيرات ثيم الداشبورد فتتبع الوضع الفاتح/الداكن
 // ============================================================
 
-const ENDPOINT = '/api/dashboard/teacher/watermark';
+const WM_ENDPOINT = '/api/dashboard/teacher/watermark';
+const PLATFORM_ENDPOINT = '/api/dashboard/teacher/platform-access';
 
 const CONTENT_OPTIONS = [
   { value: 'phone', label: 'رقم التليفون' },
   { value: 'username', label: 'اسم المستخدم (Username)' },
   { value: 'both', label: 'الاثنان معاً' },
+];
+
+const PLATFORM_OPTIONS = [
+  { value: 'both', label: 'الموبايل والويندوز معاً' },
+  { value: 'windows_only', label: 'الويندوز فقط' },
+  { value: 'mobile_only', label: 'الموبايل فقط' },
 ];
 
 const POSITIONS = [
@@ -153,8 +166,110 @@ function Toggle({ label, checked, onChange, disabled }) {
   );
 }
 
+// ─────────────────────────── تبويب الويندوز ───────────────────────────
+function PlatformTab({ level, id }) {
+  const isSubject = level === 'subject';
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [data, setData] = useState(null); // { own, parent, effective }
+  const [follow, setFollow] = useState(false);
+  const [value, setValue] = useState('both');
+  const hadOwn = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      try {
+        const res = await fetch(`${PLATFORM_ENDPOINT}?level=${level}&id=${id}`);
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'تعذر تحميل إعدادات المنصة');
+        if (cancelled) return;
+        hadOwn.current = isSubject ? json.own != null : false;
+        setData(json);
+        setFollow(isSubject ? json.own == null : false);
+        setValue(isSubject ? (json.own || json.parent || 'both') : (json.own || 'both'));
+      } catch (e) {
+        if (!cancelled) setError(e.message);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [level, id]);
+
+  const handleSave = async () => {
+    setSaving(true);
+    setError('');
+    setSaved(false);
+    try {
+      const allowed = isSubject && follow ? null : value;
+      const res = await fetch(PLATFORM_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ level, id, allowed }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'تعذر الحفظ');
+      hadOwn.current = isSubject ? json.own != null : false;
+      setData(json);
+      setSaved(true);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) return <div className="wme-body"><p className="wme-muted">جاري التحميل...</p></div>;
+  if (error && !data) return <div className="wme-body"><p className="wme-err">{error}</p></div>;
+
+  return (
+    <div className="wme-body wme-platform-body">
+      <div className="wme-controls" style={{ maxWidth: 420, margin: '0 auto', width: '100%' }}>
+        {isSubject && (
+          <div className="wme-follow">
+            <Toggle
+              label={`اتبع إعداد الكورس (${PLATFORM_OPTIONS.find((o) => o.value === (data?.parent || 'both'))?.label})`}
+              checked={follow}
+              onChange={(v) => setFollow(v)}
+            />
+            {follow && <small className="wme-muted">القيمة المعروضة للقراءة فقط — الغِ الاتباع لتخصيصها لهذه المادة.</small>}
+          </div>
+        )}
+
+        <div className="wme-field">
+          <label>المسموح بتشغيل هذا {isSubject ? 'المادة' : 'الكورس'} عليه</label>
+          <select value={value} disabled={isSubject && follow} onChange={(e) => setValue(e.target.value)}>
+            {PLATFORM_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </div>
+
+        {value === 'windows_only' && !(isSubject && follow) && (
+          <small className="wme-muted">⚠️ الطلاب على الموبايل لن يتمكنوا من فتح هذا المحتوى خالصًا.</small>
+        )}
+        {value === 'mobile_only' && !(isSubject && follow) && (
+          <small className="wme-muted">⚠️ الطلاب على نسخة Windows لن يتمكنوا من فتح هذا المحتوى خالصًا.</small>
+        )}
+
+        {error && <p className="wme-err">{error}</p>}
+
+        <div className="wme-foot" style={{ border: 'none', padding: '4px 0 0', justifyContent: 'flex-start' }}>
+          <button type="button" className="wme-btn primary" onClick={handleSave} disabled={saving}>
+            {saving ? 'جاري الحفظ...' : 'حفظ إعداد المنصة'}
+          </button>
+          {saved && <span className="wme-saved-ok">✓ تم الحفظ</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─────────────────────────── المحرر ───────────────────────────
-export default function WatermarkEditor({ level, id, title, onClose, onSaved }) {
+export default function ContentSettingsEditor({ level, id, title, onClose, onSaved }) {
   const isSubject = level === 'subject';
 
   const [loading, setLoading] = useState(true);
@@ -190,7 +305,7 @@ export default function WatermarkEditor({ level, id, title, onClose, onSaved }) 
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(`${ENDPOINT}?level=${level}&id=${id}`);
+        const res = await fetch(`${WM_ENDPOINT}?level=${level}&id=${id}`);
         const json = await res.json();
         if (!res.ok) throw new Error(json.error || 'تعذر تحميل الإعدادات');
         if (!cancelled) applyPayload(json);
@@ -258,7 +373,7 @@ export default function WatermarkEditor({ level, id, title, onClose, onSaved }) 
     setSaving(true);
     setError('');
     try {
-      const res = await fetch(ENDPOINT, {
+      const res = await fetch(WM_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ level, id, settings }),
@@ -280,7 +395,7 @@ export default function WatermarkEditor({ level, id, title, onClose, onSaved }) 
     return src === 'course' ? 'إعدادات الكورس' : 'الإعدادات الافتراضية';
   };
 
-  // ───────── واجهة النوع الحالي ─────────
+  // ───────── واجهة النوع الحالي (فيديو/PDF) ─────────
   const renderControls = (kind) => {
     const cfg = view[kind];
     const disabled = isSubject && follow[kind];
@@ -369,27 +484,32 @@ export default function WatermarkEditor({ level, id, title, onClose, onSaved }) 
     <div className="wme-overlay" onClick={onClose}>
       <div className="wme-box" onClick={(e) => e.stopPropagation()} dir="rtl">
         <div className="wme-head">
-          <h3><IcoDroplet /> العلامة المائية — {isSubject ? 'المادة' : 'الكورس'}: {title}</h3>
+          <h3><IcoDroplet /> إعدادات المحتوى — {isSubject ? 'المادة' : 'الكورس'}: {title}</h3>
           <button type="button" className="wme-x" onClick={onClose} aria-label="إغلاق">✕</button>
         </div>
 
-        {loading && <div className="wme-body"><p className="wme-muted">جاري التحميل...</p></div>}
-        {!loading && error && !data && <div className="wme-body"><p className="wme-err">{error}</p></div>}
+        <div className="wme-tabs">
+          <button type="button" className={tab === 'video' ? 'on' : ''} onClick={() => setTab('video')}><IcoFilm /> الفيديو</button>
+          <button type="button" className={tab === 'pdf' ? 'on' : ''} onClick={() => setTab('pdf')}><IcoFile /> ملفات PDF</button>
+          <button type="button" className={tab === 'platform' ? 'on' : ''} onClick={() => setTab('platform')}>🖥️ الويندوز</button>
+        </div>
 
-        {!loading && data && view && (
+        {tab === 'platform' ? (
+          <PlatformTab level={level} id={id} />
+        ) : (
           <>
-            <div className="wme-tabs">
-              <button type="button" className={tab === 'video' ? 'on' : ''} onClick={() => setTab('video')}><IcoFilm /> الفيديو</button>
-              <button type="button" className={tab === 'pdf' ? 'on' : ''} onClick={() => setTab('pdf')}><IcoFile /> ملفات PDF</button>
-            </div>
+            {loading && <div className="wme-body"><p className="wme-muted">جاري التحميل...</p></div>}
+            {!loading && error && !data && <div className="wme-body"><p className="wme-err">{error}</p></div>}
 
-            <div className="wme-body">
-              <div className="wme-preview">
-                {tab === 'video' ? <VideoPreview cfg={view.video} /> : <PdfPreview cfg={view.pdf} />}
-                <small className="wme-muted">المعاينة تقريبية؛ الشكل النهائي يظهر للطالب داخل التطبيق.</small>
+            {!loading && data && view && (
+              <div className="wme-body">
+                <div className="wme-preview">
+                  {tab === 'video' ? <VideoPreview cfg={view.video} /> : <PdfPreview cfg={view.pdf} />}
+                  <small className="wme-muted">المعاينة تقريبية؛ الشكل النهائي يظهر للطالب داخل التطبيق.</small>
+                </div>
+                {renderControls(tab)}
               </div>
-              {renderControls(tab)}
-            </div>
+            )}
 
             {error && <p className="wme-err wme-err-foot">{error}</p>}
             <div className="wme-foot">
@@ -412,6 +532,7 @@ export default function WatermarkEditor({ level, id, title, onClose, onSaved }) 
         .wme-tabs button { flex: 1; padding: 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text-secondary); font-family: inherit; font-weight: bold; cursor: pointer; }
         .wme-tabs button.on { background: var(--gold-dim); border-color: var(--gold); color: var(--gold); }
         .wme-body { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; padding: 16px 18px; overflow-y: auto; }
+        .wme-platform-body { display: block; }
         @media (max-width: 720px) { .wme-body { grid-template-columns: 1fr; } }
         .wme-preview { display: flex; flex-direction: column; gap: 8px; }
         .wme-controls { display: flex; flex-direction: column; gap: 14px; }
@@ -429,6 +550,7 @@ export default function WatermarkEditor({ level, id, title, onClose, onSaved }) 
         .wme-muted { color: var(--text-muted); font-size: 0.78rem; }
         .wme-err { color: #e5534b; font-size: 0.88rem; margin: 0; }
         .wme-err-foot { padding: 0 18px 8px; }
+        .wme-saved-ok { color: #2e9e5b; font-weight: bold; font-size: 0.85rem; align-self: center; }
         .wme-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 18px; border-top: 1px solid var(--border); background: var(--bg-elevated); }
         .wme-btn { background: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border); padding: 9px 16px; border-radius: 10px; cursor: pointer; font-family: inherit; font-weight: bold; font-size: 0.88rem; }
         .wme-btn:hover:not(:disabled) { border-color: var(--gold); color: var(--gold); }

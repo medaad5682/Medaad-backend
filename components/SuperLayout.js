@@ -152,6 +152,7 @@ export default function SuperLayout({ children, title }) {
     { name: 'إعدادات المنصة', path: '/admin/super/settings', icon: <SettingsIcon /> },
     { name: 'ألوان التطبيق', path: '/admin/super/app-colors', icon: <PaletteIcon /> },
     { name: 'قائمة App Check البيضاء', path: '/admin/super/appcheck-whitelist', icon: <ShieldIcon /> },
+    { name: 'فحوصات أمان Windows', path: '/admin/super/security-checks', icon: <ShieldIcon /> },
     { name: 'تحويل هوست الفيديو (CDN)', path: '/admin/super/cdn-host-routing', icon: <GlobeIcon /> },
   ];
 

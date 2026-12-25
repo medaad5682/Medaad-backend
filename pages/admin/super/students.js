@@ -32,6 +32,13 @@ const getPlatform = (fingerprint) => {
 const PLATFORM_UI = {
   ios: { icon: '🍎', label: 'iOS' },
   android: { icon: '📱', label: 'Android' },
+  windows: { icon: '🪟', label: 'Windows' },
+};
+
+// 🪟📱 كل حساب له بصمتين مستقلتين: موبايل (device_id) وويندوز (windows_device_id)
+const DEVICE_KIND_UI = {
+  mobile: { title: 'جهاز الموبايل', icon: '📱' },
+  windows: { title: 'جهاز الويندوز', icon: '🪟' },
 };
 
 const formatSizeMb = (mb) => {
@@ -49,11 +56,11 @@ const formatDeviceValue = (v) => {
 };
 
 // يحوّل device_info إلى صفوف (label/value) مرتبة بالعربي
-const buildDeviceRows = (device) => {
+const buildDeviceRows = (device, forcedPlatform = null) => {
   if (!device) return [];
   const info = device.info || {};
   // المنصة المسجلة من التطبيق (لو موجودة) أدق من البادئة، وإلا نعتمد على بصمة الجهاز
-  const platform = info.platform || getPlatform(device.fingerprint);
+  const platform = forcedPlatform || info.platform || getPlatform(device.fingerprint);
   const ui = PLATFORM_UI[platform] || PLATFORM_UI.android;
   const rows = [{ label: 'نظام التشغيل', value: ui.label, plain: true }];
 
@@ -62,6 +69,25 @@ const buildDeviceRows = (device) => {
     if (f !== null) rows.push({ label, value: f });
   };
 
+  // 🪟 حقول خاصة بالويندوز (بتتسجل من تطبيق الويندوز عند تسجيل الدخول)
+  add('اسم الكمبيوتر', info.computer_name);
+  add('إصدار الويندوز', info.product_name);
+  add('نسخة الويندوز (Version)', info.display_version);
+  add('الإصدار (Edition)', info.edition_id);
+  add('رقم البناء (Build Number)', info.build_number);
+  add('Build Lab', info.build_lab);
+  add('عدد أنوية المعالج', info.cores);
+  // 🎮 كروت الشاشة (بتتسجل من تطبيق الويندوز): كل كارت في سطر
+  if (Array.isArray(info.gpus)) {
+    info.gpus.forEach((g, i) => {
+      if (!g || typeof g !== 'object') return;
+      const label = info.gpus.length > 1 ? `كارت الشاشة ${i + 1}` : 'كارت الشاشة';
+      add(label, g.name);
+      add(`${label} - الذاكرة (VRAM)`, formatSizeMb(g.vram_mb));
+      add(`${label} - إصدار التعريف`, g.driver_version);
+      add(`${label} - المزوّد`, g.provider);
+    });
+  }
   add('الشركة المصنعة', info.manufacturer);
   if (info.brand && info.brand !== info.manufacturer) add('العلامة التجارية', info.brand);
   add('الموديل', info.model);
@@ -132,7 +158,8 @@ export default function SuperStudentsPage() {
 
   // للمنح
   const [showGrantModal, setShowGrantModal] = useState(false);
-  const [showDeviceModal, setShowDeviceModal] = useState(false); // 📱 نافذة تفاصيل الجهاز (تفتح بأيقونة جنب حالة الجهاز)
+  const [deviceModal, setDeviceModal] = useState(null); // 📱🪟 نافذة تفاصيل الجهاز: null | 'mobile' | 'windows'
+  const [showResetModal, setShowResetModal] = useState(false); // 🔓 اختيار نوع التصفير (الاتنين / ويندوز / موبايل)
   const [grantTarget, setGrantTarget] = useState(null);
   const [selectedGrantItems, setSelectedGrantItems] = useState({ courses: [], subjects: [], packages: [] });
   // 📦 كتالوج نافذة المنح (فرق ← باقات، مدرسين ← كورسات) يُجلب مرة واحدة عند أول فتح للنافذة
@@ -211,7 +238,8 @@ export default function SuperStudentsPage() {
   const openUserProfile = async (user) => {
       setViewUser(user);
       setIsEditing(false);
-      setShowDeviceModal(false);
+      setDeviceModal(null);
+      setShowResetModal(false);
       setEditFormData({
           first_name: user.first_name,
           username: user.username,
@@ -220,7 +248,7 @@ export default function SuperStudentsPage() {
           password: '' 
       });
       
-      setUserSubs({ courses: [], subjects: [], device: null });
+      setUserSubs({ courses: [], subjects: [], device: null, windows_device: null });
       setLoadingSubs(true);
       try {
           const res = await fetch(`/api/dashboard/super/students?get_details_for_user=${user.id}`);
@@ -251,8 +279,17 @@ export default function SuperStudentsPage() {
                           setViewUser({ ...viewUser, ...payload.data });
                       }
                       if (action === 'reset_device') {
-                          setViewUser({ ...viewUser, device_id: null });
-                          setUserSubs(prev => ({ ...prev, device: null }));
+                          const t = payload.device_target || 'all';
+                          setViewUser(prev => ({
+                              ...prev,
+                              ...(t !== 'windows' ? { device_id: null } : {}),
+                              ...(t !== 'mobile' ? { windows_device_id: null } : {}),
+                          }));
+                          setUserSubs(prev => ({
+                              ...prev,
+                              ...(t !== 'windows' ? { device: null } : {}),
+                              ...(t !== 'mobile' ? { windows_device: null } : {}),
+                          }));
                       }
                       if (['grant_access', 'revoke_access'].includes(action)) {
                            const subRes = await fetch(`/api/dashboard/super/students?get_details_for_user=${viewUser.id}`);
@@ -267,9 +304,16 @@ export default function SuperStudentsPage() {
   };
 
   // --- إجراءات الأدمن الخاصة ---
-  const handleResetDevice = () => {
-      showConfirm('هل أنت متأكد من تصفير بصمة الجهاز لهذا الطالب؟ سيتمكن من الدخول من جهاز جديد.', () => {
-          runApiCall('reset_device', { userId: viewUser.id });
+  // 🔓 target: 'all' | 'mobile' | 'windows'
+  const handleResetDevice = (target) => {
+      setShowResetModal(false);
+      const messages = {
+          all: 'هل أنت متأكد من تصفير بصمة الموبايل والويندوز معاً؟ سيتم تسجيل خروج الطالب من التطبيقين ويقدر يدخل من أجهزة جديدة.',
+          mobile: 'هل أنت متأكد من تصفير بصمة الموبايل فقط؟ سيتم تسجيل خروجه من تطبيق الموبايل، وجلسة الويندوز تفضل زي ما هي.',
+          windows: 'هل أنت متأكد من تصفير بصمة الويندوز فقط؟ سيتم تسجيل خروجه من تطبيق الويندوز، وجلسة الموبايل تفضل زي ما هي.',
+      };
+      showConfirm(messages[target] || messages.all, () => {
+          runApiCall('reset_device', { userId: viewUser.id, device_target: target });
       });
   };
 
@@ -627,7 +671,7 @@ export default function SuperStudentsPage() {
                         <th style={{textAlign:'center'}}>المستخدم</th>
                         <th style={{textAlign:'center'}}>الهاتف</th>
                         <th style={{textAlign:'center'}}>البريد الإلكتروني</th>
-                        <th style={{textAlign:'center'}}>الجهاز</th>
+                        <th style={{textAlign:'center'}}>الأجهزة</th>
                         <th style={{textAlign:'center', width:'100px'}}>الحالة</th>
                     </tr>
                 </thead>
@@ -644,7 +688,10 @@ export default function SuperStudentsPage() {
                             <td style={{textAlign:'center', direction:'ltr', fontFamily:'monospace', color:'var(--text-secondary)'}}>{std.phone}</td>
                             <td style={{textAlign:'center', direction:'ltr', fontFamily:'monospace', fontSize:'0.85em', color:'var(--text-secondary)'}}>{std.email || '-'}</td>
                             <td style={{textAlign:'center'}}>
-                                {std.device_id ? (() => { const pk = getPlatform(std.device_id); const pu = PLATFORM_UI[pk]; return <span title={std.device_id} className={`device-badge used ${pk}`}>{pu.icon}&nbsp;{pu.label}</span>; })() : <span className="device-badge free">⚪ فارغ</span>}
+                                <div className="device-badges">
+                                    {std.device_id ? (() => { const pk = getPlatform(std.device_id); const pu = PLATFORM_UI[pk]; return <span title={std.device_id} className={`device-badge used ${pk}`}>{pu.icon}&nbsp;{pu.label}</span>; })() : <span className="device-badge free">📱 فارغ</span>}
+                                    {std.windows_device_id ? <span title={std.windows_device_id} className="device-badge used windows">{PLATFORM_UI.windows.icon}&nbsp;{PLATFORM_UI.windows.label}</span> : <span className="device-badge free">🪟 فارغ</span>}
+                                </div>
                             </td>
                             <td style={{textAlign:'center'}}>
                                 {std.is_blocked ? 
@@ -792,15 +839,22 @@ export default function SuperStudentsPage() {
                                   {isEditing ? (
                                       <input className="input-field ltr" type="password" placeholder="اتركها فارغة لعدم التغيير" value={editFormData.password} onChange={e => setEditFormData({...editFormData, password: e.target.value})} />
                                   ) : (
-                                      <div className="val-box" style={{ justifyContent: 'space-between', gap: '10px' }}>
-                                          {viewUser.device_id ? (
-                                              <>
-                                                  <span className={`dev-status ${getPlatform(viewUser.device_id)}`}>{PLATFORM_UI[getPlatform(viewUser.device_id)].icon}&nbsp;مرتبط بجهاز {PLATFORM_UI[getPlatform(viewUser.device_id)].label}</span>
-                                                  <button type="button" className="dev-info-btn" title="عرض تفاصيل الجهاز" aria-label="عرض تفاصيل الجهاز" onClick={() => setShowDeviceModal(true)}>
-                                                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" /></svg>
-                                                  </button>
-                                              </>
-                                          ) : <span style={{color:'#4ade80', fontWeight:'bold'}}>⚪ غير مرتبط</span>}
+                                      <div className="dev-stack">
+                                          {[
+                                              { kind: 'mobile', fp: viewUser.device_id, plat: viewUser.device_id ? getPlatform(viewUser.device_id) : null },
+                                              { kind: 'windows', fp: viewUser.windows_device_id, plat: 'windows' },
+                                          ].map(({ kind, fp, plat }) => (
+                                              <div className="val-box" key={kind} style={{ justifyContent: 'space-between', gap: '10px' }}>
+                                                  {fp ? (
+                                                      <>
+                                                          <span className={`dev-status ${plat}`}>{PLATFORM_UI[plat].icon}&nbsp;{kind === 'mobile' ? 'موبايل' : 'ويندوز'}: مرتبط ({PLATFORM_UI[plat].label})</span>
+                                                          <button type="button" className="dev-info-btn" title="عرض تفاصيل الجهاز" aria-label="عرض تفاصيل الجهاز" onClick={() => setDeviceModal(kind)}>
+                                                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" /></svg>
+                                                          </button>
+                                                      </>
+                                                  ) : <span style={{color:'#4ade80', fontWeight:'bold'}}>⚪ {kind === 'mobile' ? 'موبايل' : 'ويندوز'}: غير مرتبط</span>}
+                                              </div>
+                                          ))}
                                       </div>
                                   )}
                               </div>
@@ -828,7 +882,7 @@ export default function SuperStudentsPage() {
 
                       {/* أزرار التحكم الخطيرة */}
                       <div className="admin-actions-grid">
-                          <button className="admin-btn yellow" onClick={handleResetDevice}>
+                          <button className="admin-btn yellow" onClick={() => setShowResetModal(true)}>
                               🔓 تصفير البصمة
                           </button>
                           
@@ -967,39 +1021,74 @@ export default function SuperStudentsPage() {
           </div>
       )}
 
-      {/* --- Device Details Modal (بالضغط على أيقونة حالة الجهاز) --- */}
-      {showDeviceModal && viewUser?.device_id && (
-          <div className="modal-overlay" onClick={() => setShowDeviceModal(false)}>
+      {/* --- Device Details Modal (موبايل / ويندوز — بالضغط على أيقونة حالة الجهاز) --- */}
+      {deviceModal && viewUser && (() => {
+          const isWin = deviceModal === 'windows';
+          const dev = isWin ? userSubs.windows_device : userSubs.device;
+          const fp = isWin ? viewUser.windows_device_id : viewUser.device_id;
+          if (!fp) return null;
+          return (
+          <div className="modal-overlay" onClick={() => setDeviceModal(null)}>
               <div className="modal-box device-modal" onClick={e => e.stopPropagation()}>
-                  <div className="modal-head"><h3>📱 تفاصيل الجهاز</h3><button className="close-icon" onClick={() => setShowDeviceModal(false)}>✕</button></div>
+                  <div className="modal-head"><h3>{DEVICE_KIND_UI[deviceModal].icon} تفاصيل {DEVICE_KIND_UI[deviceModal].title}</h3><button className="close-icon" onClick={() => setDeviceModal(null)}>✕</button></div>
                   <div className="modal-content scrollable custom-scrollbar">
                       {loadingSubs ? (
                           <div className="device-empty">جاري التحميل...</div>
                       ) : (
                           <>
-                              {!userSubs.device?.info && (
+                              {!dev?.info && (
                                   <div className="device-empty">
-                                      لا توجد تفاصيل مسجلة لهذا الجهاز بعد. تُسجَّل تلقائياً عند تسجيل الدخول من الإصدار الجديد للتطبيق.
+                                      {isWin
+                                        ? 'لا توجد تفاصيل مسجلة لجهاز الويندوز بعد. تُسجَّل تلقائياً عند تسجيل الدخول من تطبيق الويندوز.'
+                                        : 'لا توجد تفاصيل مسجلة لهذا الجهاز بعد. تُسجَّل تلقائياً عند تسجيل الدخول من الإصدار الجديد للتطبيق.'}
                                   </div>
                               )}
                               <div className="device-grid">
-                                  {buildDeviceRows(userSubs.device || { fingerprint: viewUser.device_id, info: null }).map((row, i) => (
+                                  {buildDeviceRows(dev || { fingerprint: fp, info: null }, isWin ? 'windows' : null).map((row, i) => (
                                       <div className="dev-item" key={i}>
                                           <span className="dev-label">{row.label}</span>
                                           <span className={`dev-value ${row.plain ? '' : 'ltr'}`}>{row.value}</span>
                                       </div>
                                   ))}
                               </div>
-                              {userSubs.device?.info && (
+                              {dev?.info && (
                                   <details className="device-raw">
                                       <summary>عرض كل البيانات الخام (JSON)</summary>
-                                      <pre>{JSON.stringify(userSubs.device.info, null, 2)}</pre>
+                                      <pre>{JSON.stringify(dev.info, null, 2)}</pre>
                                   </details>
                               )}
                           </>
                       )}
                   </div>
-                  <div className="modal-footer"><button className="cancel-btn" onClick={() => setShowDeviceModal(false)}>إغلاق</button></div>
+                  <div className="modal-footer"><button className="cancel-btn" onClick={() => setDeviceModal(null)}>إغلاق</button></div>
+              </div>
+          </div>
+          );
+      })()}
+
+      {/* --- Reset Device Modal: تصفير الاتنين / الويندوز فقط / الموبايل فقط --- */}
+      {showResetModal && viewUser && (
+          <div className="modal-overlay" onClick={() => setShowResetModal(false)}>
+              <div className="modal-box reset-modal" onClick={e => e.stopPropagation()}>
+                  <div className="modal-head"><h3>🔓 تصفير البصمة</h3><button className="close-icon" onClick={() => setShowResetModal(false)}>✕</button></div>
+                  <div className="modal-content">
+                      <p className="reset-hint">اختر البصمة اللي عايز تصفّرها. بعد التصفير الطالب يتسجل خروجه من التطبيق المعني ويقدر يدخل من جهاز جديد.</p>
+                      <div className="reset-options">
+                          <button type="button" className="reset-opt" disabled={!viewUser.device_id && !viewUser.windows_device_id} onClick={() => handleResetDevice('all')}>
+                              <span className="reset-opt-title">🔓 الاتنين (موبايل + ويندوز)</span>
+                              <span className="reset-opt-sub">{viewUser.device_id || viewUser.windows_device_id ? 'يصفّر كل الأجهزة المرتبطة' : 'لا توجد أجهزة مرتبطة'}</span>
+                          </button>
+                          <button type="button" className="reset-opt" disabled={!viewUser.windows_device_id} onClick={() => handleResetDevice('windows')}>
+                              <span className="reset-opt-title">🪟 الويندوز فقط</span>
+                              <span className="reset-opt-sub">{viewUser.windows_device_id ? 'الموبايل يفضل مربوط وشغال' : 'غير مرتبط'}</span>
+                          </button>
+                          <button type="button" className="reset-opt" disabled={!viewUser.device_id} onClick={() => handleResetDevice('mobile')}>
+                              <span className="reset-opt-title">📱 الموبايل فقط</span>
+                              <span className="reset-opt-sub">{viewUser.device_id ? 'الويندوز يفضل مربوط وشغال' : 'غير مرتبط'}</span>
+                          </button>
+                      </div>
+                  </div>
+                  <div className="modal-footer"><button className="cancel-btn" onClick={() => setShowResetModal(false)}>إلغاء</button></div>
               </div>
           </div>
       )}
@@ -1075,6 +1164,18 @@ export default function SuperStudentsPage() {
         .device-badge.ios { background: rgba(226, 232, 240, 0.08); color: #e2e8f0; border-color: rgba(226, 232, 240, 0.25); }
         .device-badge.android { background: rgba(125, 185, 252, 0.12); color: #7db9fc; border-color: rgba(125, 185, 252, 0.3); }
 
+        .device-badges { display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+        .device-badge.windows { background: rgba(56, 189, 248, 0.12); color: #38bdf8; border-color: rgba(56, 189, 248, 0.3); }
+        .dev-stack { display: flex; flex-direction: column; gap: 8px; }
+        .dev-status.windows { color: #38bdf8; }
+        .reset-modal { max-width: 460px; }
+        .reset-hint { margin: 0 0 14px; color: var(--text-secondary); font-size: 0.88rem; line-height: 1.7; }
+        .reset-options { display: flex; flex-direction: column; gap: 10px; }
+        .reset-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: right; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text-primary); cursor: pointer; transition: 0.2s; font-family: inherit; }
+        .reset-opt:hover:not(:disabled) { border-color: var(--gold); background: var(--gold-dim); }
+        .reset-opt:disabled { opacity: 0.45; cursor: not-allowed; }
+        .reset-opt-title { font-weight: 700; font-size: 0.95rem; }
+        .reset-opt-sub { color: var(--text-muted); font-size: 0.8rem; }
         .dev-status { font-weight: bold; }
         .dev-status.android { color: #7db9fc; }
         .dev-status.ios { color: #e2e8f0; }
