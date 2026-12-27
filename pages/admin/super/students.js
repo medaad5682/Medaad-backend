@@ -159,7 +159,6 @@ export default function SuperStudentsPage() {
   // للمنح
   const [showGrantModal, setShowGrantModal] = useState(false);
   const [deviceModal, setDeviceModal] = useState(null); // 📱🪟 نافذة تفاصيل الجهاز: null | 'mobile' | 'windows'
-  const [showResetModal, setShowResetModal] = useState(false); // 🔓 اختيار نوع التصفير (الاتنين / ويندوز / موبايل)
   const [grantTarget, setGrantTarget] = useState(null);
   const [selectedGrantItems, setSelectedGrantItems] = useState({ courses: [], subjects: [], packages: [] });
   // 📦 كتالوج نافذة المنح (فرق ← باقات، مدرسين ← كورسات) يُجلب مرة واحدة عند أول فتح للنافذة
@@ -239,7 +238,6 @@ export default function SuperStudentsPage() {
       setViewUser(user);
       setIsEditing(false);
       setDeviceModal(null);
-      setShowResetModal(false);
       setEditFormData({
           first_name: user.first_name,
           username: user.username,
@@ -304,17 +302,12 @@ export default function SuperStudentsPage() {
   };
 
   // --- إجراءات الأدمن الخاصة ---
-  // 🔓 target: 'all' | 'mobile' | 'windows'
-  const handleResetDevice = (target) => {
-      setShowResetModal(false);
-      const messages = {
-          all: 'هل أنت متأكد من تصفير بصمة الموبايل والويندوز معاً؟ سيتم تسجيل خروج الطالب من التطبيقين ويقدر يدخل من أجهزة جديدة.',
-          mobile: 'هل أنت متأكد من تصفير بصمة الموبايل فقط؟ سيتم تسجيل خروجه من تطبيق الموبايل، وجلسة الويندوز تفضل زي ما هي.',
-          windows: 'هل أنت متأكد من تصفير بصمة الويندوز فقط؟ سيتم تسجيل خروجه من تطبيق الويندوز، وجلسة الموبايل تفضل زي ما هي.',
-      };
-      showConfirm(messages[target] || messages.all, () => {
-          runApiCall('reset_device', { userId: viewUser.id, device_target: target });
-      });
+  // 🔓 تصفير البصمة: دايماً بيمسح بصمة الموبايل + الويندوز معاً (من غير نافذة اختيار)
+  const handleResetDevice = () => {
+      showConfirm(
+          'هل أنت متأكد من تصفير بصمة الموبايل والويندوز معاً؟ سيتم تسجيل خروج الطالب من التطبيقين ويقدر يدخل من أجهزة جديدة.',
+          () => { runApiCall('reset_device', { userId: viewUser.id, device_target: 'all' }); }
+      );
   };
 
   const handleToggleBlock = () => {
@@ -882,7 +875,7 @@ export default function SuperStudentsPage() {
 
                       {/* أزرار التحكم الخطيرة */}
                       <div className="admin-actions-grid">
-                          <button className="admin-btn yellow" onClick={() => setShowResetModal(true)}>
+                          <button className="admin-btn yellow" onClick={handleResetDevice}>
                               🔓 تصفير البصمة
                           </button>
                           
@@ -1066,33 +1059,6 @@ export default function SuperStudentsPage() {
           );
       })()}
 
-      {/* --- Reset Device Modal: تصفير الاتنين / الويندوز فقط / الموبايل فقط --- */}
-      {showResetModal && viewUser && (
-          <div className="modal-overlay" onClick={() => setShowResetModal(false)}>
-              <div className="modal-box reset-modal" onClick={e => e.stopPropagation()}>
-                  <div className="modal-head"><h3>🔓 تصفير البصمة</h3><button className="close-icon" onClick={() => setShowResetModal(false)}>✕</button></div>
-                  <div className="modal-content">
-                      <p className="reset-hint">اختر البصمة اللي عايز تصفّرها. بعد التصفير الطالب يتسجل خروجه من التطبيق المعني ويقدر يدخل من جهاز جديد.</p>
-                      <div className="reset-options">
-                          <button type="button" className="reset-opt" disabled={!viewUser.device_id && !viewUser.windows_device_id} onClick={() => handleResetDevice('all')}>
-                              <span className="reset-opt-title">🔓 الاتنين (موبايل + ويندوز)</span>
-                              <span className="reset-opt-sub">{viewUser.device_id || viewUser.windows_device_id ? 'يصفّر كل الأجهزة المرتبطة' : 'لا توجد أجهزة مرتبطة'}</span>
-                          </button>
-                          <button type="button" className="reset-opt" disabled={!viewUser.windows_device_id} onClick={() => handleResetDevice('windows')}>
-                              <span className="reset-opt-title">🪟 الويندوز فقط</span>
-                              <span className="reset-opt-sub">{viewUser.windows_device_id ? 'الموبايل يفضل مربوط وشغال' : 'غير مرتبط'}</span>
-                          </button>
-                          <button type="button" className="reset-opt" disabled={!viewUser.device_id} onClick={() => handleResetDevice('mobile')}>
-                              <span className="reset-opt-title">📱 الموبايل فقط</span>
-                              <span className="reset-opt-sub">{viewUser.device_id ? 'الويندوز يفضل مربوط وشغال' : 'غير مرتبط'}</span>
-                          </button>
-                      </div>
-                  </div>
-                  <div className="modal-footer"><button className="cancel-btn" onClick={() => setShowResetModal(false)}>إلغاء</button></div>
-              </div>
-          </div>
-      )}
-
       {/* --- Alerts --- */}
       {confirmData.show && (
         <div className="modal-overlay alert-overlay">
@@ -1168,14 +1134,6 @@ export default function SuperStudentsPage() {
         .device-badge.windows { background: rgba(56, 189, 248, 0.12); color: #38bdf8; border-color: rgba(56, 189, 248, 0.3); }
         .dev-stack { display: flex; flex-direction: column; gap: 8px; }
         .dev-status.windows { color: #38bdf8; }
-        .reset-modal { max-width: 460px; }
-        .reset-hint { margin: 0 0 14px; color: var(--text-secondary); font-size: 0.88rem; line-height: 1.7; }
-        .reset-options { display: flex; flex-direction: column; gap: 10px; }
-        .reset-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: right; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text-primary); cursor: pointer; transition: 0.2s; font-family: inherit; }
-        .reset-opt:hover:not(:disabled) { border-color: var(--gold); background: var(--gold-dim); }
-        .reset-opt:disabled { opacity: 0.45; cursor: not-allowed; }
-        .reset-opt-title { font-weight: 700; font-size: 0.95rem; }
-        .reset-opt-sub { color: var(--text-muted); font-size: 0.8rem; }
         .dev-status { font-weight: bold; }
         .dev-status.android { color: #7db9fc; }
         .dev-status.ios { color: #e2e8f0; }

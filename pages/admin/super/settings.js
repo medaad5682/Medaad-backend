@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Head from 'next/head';
 import SuperLayout from '../../../components/SuperLayout';
 
@@ -52,6 +52,12 @@ export default function SuperSettings() {
   // 2. حالة إصدارات التطبيق
   const [versions, setVersions] = useState([]);
   const [loadingVersions, setLoadingVersions] = useState(false);
+
+  // ⬆️ رفع نسخة الويندوز على السيرفر
+  const [winUpload, setWinUpload] = useState({ active: false, percent: 0, name: '', info: '', done: null });
+  const winFileInputRef = useRef(null);
+  const winAbortRef = useRef(null);
+  const winUploadIdRef = useRef(null);
 
   // 🎁 كتالوج الكورسات/المواد المتاحة للاختيار في التفعيل التلقائي
   const [catalog, setCatalog] = useState([]);
@@ -305,6 +311,98 @@ export default function SuperSettings() {
       setLoadingVersions(false);
     }
   };
+
+  // ⬆️ رفع نسخة الويندوز: دفعات 4MB، ولو النت قطع بيكمل من آخر نقطة وصلها السيرفر
+  const WIN_UPLOAD_URL = '/api/dashboard/super/windows-upload';
+
+  const winUploadCall = async (query, { body, signal } = {}) => {
+    const res = await fetch(`${WIN_UPLOAD_URL}?${query}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'x-admin-upload': '1', ...(body ? { 'Content-Type': 'application/octet-stream' } : {}) },
+      body,
+      signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    return { res, data };
+  };
+
+  const formatMB = (bytes) => `${(bytes / 1024 / 1024).toFixed(bytes >= 100 * 1024 * 1024 ? 0 : 1)} MB`;
+
+  const uploadWindowsRelease = async (index, file) => {
+    if (!file || winUpload.active) return;
+    if (!/\.(zip|exe|msi|msix)$/i.test(file.name)) {
+      showToast('الامتداد لازم يكون zip أو exe أو msi أو msix', 'error');
+      return;
+    }
+
+    const ctrl = new AbortController();
+    winAbortRef.current = ctrl;
+    winUploadIdRef.current = null;
+    setWinUpload({ active: true, percent: 0, name: file.name, info: 'جاري التجهيز...', done: null });
+
+    try {
+      const init = await winUploadCall(`action=init&fileName=${encodeURIComponent(file.name)}&size=${file.size}`, { signal: ctrl.signal });
+      if (!init.res.ok) throw new Error(init.data.error || 'تعذر بدء الرفع');
+      const { uploadId, chunkSize, fileName } = init.data;
+      winUploadIdRef.current = uploadId;
+
+      let offset = 0;
+      const startedAt = Date.now();
+
+      const sendChunk = async () => {
+        const end = Math.min(offset + chunkSize, file.size);
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            const r = await winUploadCall(`action=chunk&id=${uploadId}&offset=${offset}`, { body: file.slice(offset, end), signal: ctrl.signal });
+            if (r.res.ok) return r.data.received;
+            if (r.res.status === 409 && Number.isInteger(r.data.received)) return r.data.received; // السيرفر سبقنا
+            const fatal = r.res.status >= 400 && r.res.status < 500 && ![408, 429].includes(r.res.status);
+            if (fatal) { const e = new Error(r.data.error || 'فشل رفع جزء من الملف'); e.fatal = true; throw e; }
+            throw new Error('server');
+          } catch (err) {
+            if (err.name === 'AbortError' || err.fatal || attempt >= 4) throw err;
+            setWinUpload((u) => ({ ...u, info: `انقطع الاتصال... إعادة المحاولة (${attempt + 1}/4)` }));
+            await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+            try { // نسأل السيرفر وصل لفين (ممكن الدفعة وصلت والرد ضاع)
+              const st = await winUploadCall(`action=status&id=${uploadId}`, { signal: ctrl.signal });
+              if (st.res.ok && Number.isInteger(st.data.received) && st.data.received !== offset) return st.data.received;
+            } catch (e2) { if (e2.name === 'AbortError') throw e2; }
+          }
+        }
+      };
+
+      while (offset < file.size) {
+        offset = await sendChunk();
+        const elapsed = Math.max((Date.now() - startedAt) / 1000, 0.5);
+        setWinUpload((u) => ({
+          ...u,
+          percent: Math.floor((offset / file.size) * 100),
+          info: `${formatMB(offset)} من ${formatMB(file.size)} • ${(offset / 1024 / 1024 / elapsed).toFixed(1)} MB/s`,
+        }));
+      }
+
+      setWinUpload((u) => ({ ...u, percent: 100, info: 'جاري التحقق من الملف...' }));
+      const fin = await winUploadCall(`action=finish&id=${uploadId}`, { signal: ctrl.signal });
+      if (!fin.res.ok) throw new Error(fin.data.error || 'فشل إنهاء الرفع');
+
+      // نحط الاسم في الحقل (من غير ما نلمس باقي تعديلات الأدمن اللي ممكن يكون كتبها أثناء الرفع)
+      setVersions((prev) => prev.map((v, i) => (i === index ? { ...v, file_path: fin.data.fileName } : v)));
+      setWinUpload({ active: false, percent: 100, name: file.name, info: '', done: { name: fin.data.fileName, size: fin.data.size, sha256: fin.data.sha256 } });
+      showToast('تم رفع الملف ✅ اضغط «تحديث الويندوز» لحفظه');
+    } catch (err) {
+      if (winUploadIdRef.current) winUploadCall(`action=abort&id=${winUploadIdRef.current}`).catch(() => {});
+      setWinUpload({ active: false, percent: 0, name: '', info: '', done: null });
+      if (err.name === 'AbortError') showToast('تم إلغاء الرفع', 'error');
+      else showToast(err.message || 'فشل رفع الملف', 'error');
+    } finally {
+      winAbortRef.current = null;
+      winUploadIdRef.current = null;
+      if (winFileInputRef.current) winFileInputRef.current.value = '';
+    }
+  };
+
+  const cancelWindowsUpload = () => { winAbortRef.current?.abort(); };
 
   const saveVersion = async (index) => {
     const versionData = versions[index];
@@ -759,6 +857,71 @@ export default function SuperSettings() {
                       </p>
                     )}
                   </div>
+
+                  {ver.platform === 'windows' && (
+                    <div className="form-group mt-3">
+                      <label>نسخة الويندوز على السيرفر (storage/windows)</label>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                        <input
+                          type="text"
+                          className="input-field ltr"
+                          style={{ flex: 1, minWidth: 220 }}
+                          placeholder="Medaad-Setup-1.2.0.exe"
+                          value={ver.file_path || ''}
+                          onChange={(e) => handleVersionChange(index, 'file_path', e.target.value)}
+                        />
+                        <input
+                          ref={winFileInputRef}
+                          type="file"
+                          accept=".zip,.exe,.msi,.msix"
+                          style={{ display: 'none' }}
+                          onChange={(e) => uploadWindowsRelease(index, e.target.files?.[0])}
+                        />
+                        <button
+                          type="button"
+                          className="save-btn small-action"
+                          disabled={winUpload.active}
+                          onClick={() => winFileInputRef.current?.click()}
+                        >
+                          {winUpload.active ? 'جاري الرفع...' : '⬆️ رفع نسخة الويندوز'}
+                        </button>
+                        {winUpload.active && (
+                          <button
+                            type="button"
+                            className="save-btn small-action"
+                            style={{ background: 'transparent', color: 'var(--text-primary)', border: '1px solid var(--border)', boxShadow: 'none' }}
+                            onClick={cancelWindowsUpload}
+                          >
+                            إلغاء
+                          </button>
+                        )}
+                      </div>
+
+                      {winUpload.active && (
+                        <div style={{ marginTop: 12 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: 6 }}>
+                            <bdi dir="ltr">{winUpload.name}</bdi>
+                            <span>{winUpload.percent}%</span>
+                          </div>
+                          <div style={{ height: 8, borderRadius: 999, background: 'var(--bg-elevated)', border: '1px solid var(--border)', overflow: 'hidden' }}>
+                            <div style={{ height: '100%', width: `${winUpload.percent}%`, background: 'var(--gold)', transition: 'width 0.3s ease' }} />
+                          </div>
+                          <p className="field-hint">{winUpload.info}</p>
+                        </div>
+                      )}
+
+                      {!winUpload.active && winUpload.done && (
+                        <p className="field-hint" style={{ color: 'var(--gold)' }}>
+                          ✅ اتحمّل: <bdi dir="ltr">{winUpload.done.name}</bdi> ({formatMB(winUpload.done.size)}) — اضغط «تحديث الويندوز» تحت لتفعيله.
+                          <br />SHA-256: <bdi dir="ltr" style={{ wordBreak: 'break-all' }}>{winUpload.done.sha256}</bdi>
+                        </p>
+                      )}
+
+                      <p className="field-hint">
+                        ارفع الملف (zip / exe / msi / msix) وهيتحط في الحقل تلقائياً. صفحة /download بتقدّم الملف ده من السيرفر وبتتجاهل الرابط الخارجي أعلاه؛ سيب الحقل فاضي للرجوع للرابط الخارجي. الاسم بيتنضّف تلقائياً (المسافات تتحول لـ «-» والحروف العربية بتتشال).
+                      </p>
+                    </div>
+                  )}
 
                   {ver.platform === 'windows' && (
                     <p className="field-hint" style={{ marginTop: 12 }}>

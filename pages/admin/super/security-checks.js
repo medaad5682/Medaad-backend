@@ -5,6 +5,7 @@ import {
   WINDOWS_SECURITY_CHECKS,
   WINDOWS_SECURITY_FIXED,
   SECURITY_GROUPS,
+  SIGNAL_CATEGORIES,
   DEFAULT_WINDOWS_SECURITY_CONFIG,
 } from '../../../lib/content/windowsSecurityConfigHelper';
 
@@ -55,6 +56,18 @@ function modeOf(check, c, globals) {
   return { label: reports ? 'حجب + تقارير' : 'حجب بدون تقارير', tone: 'on' };
 }
 
+// ─── لاصق ولا لا (الحجب بيفضل لحد إعادة تشغيل التطبيق؟) ───
+function stickyInfo(c) {
+  const kind = c.error?.kind;
+  if (kind === 'overlay') {
+    if (c.sticky === true) return { tone: 'yes', label: 'لاصق', tip: 'الحجب بيفضل لحد ما الطالب يقفل التطبيق ويفتحه تاني. زر «إعادة المحاولة» مبيفكّوش، إلا لو قفلت الفحص من هنا.' };
+    if (c.sticky === 'partial') return { tone: 'part', label: 'لاصق جزئيًا', tip: 'الكود الأساسي مش لاصق (بيتشال لما الإشارة تختفي)، لكن الكود التاني في الأسفل لاصق.' };
+    return { tone: 'no', label: 'مش لاصق', tip: 'الحجب بيتشال لوحده (أو بزر «إعادة المحاولة») لما السبب يزول.' };
+  }
+  if (kind === 'player') return { tone: 'no', label: 'مش لاصق', tip: 'خطأ في المشغّل فقط، وزر «إعادة المحاولة» بيعيد الفحص.' };
+  return null;
+}
+
 // ─── صندوق "اللي بيظهر للمستخدم" ────────────────────────
 function UserError({ check }) {
   const e = check.error;
@@ -78,6 +91,17 @@ function UserError({ check }) {
       {e.code && e.kind === 'overlay' && <div className="sc-err-sub" dir="ltr">Error code: {e.code}</div>}
       {e.when && <div className="sc-err-when">متى: {e.when}</div>}
       {e.note && <div className="sc-err-when">{e.note}</div>}
+      {Array.isArray(check.alt_errors) && check.alt_errors.map((a) => (
+        <div key={a.code} className="sc-err-alt">
+          <div className="sc-err-head">
+            <span className="sc-err-label">كود تاني لنفس الفحص</span>
+            <span className="sc-code" dir="ltr">{a.code}</span>
+            <span className={`sc-sticky ${a.sticky ? 'yes' : 'no'}`}>{a.sticky ? 'لاصق' : 'مش لاصق'}</span>
+          </div>
+          {a.label && <div className="sc-err-title">{a.label}</div>}
+          {a.when && <div className="sc-err-when">متى: {a.when}</div>}
+        </div>
+      ))}
     </div>
   );
 }
@@ -107,6 +131,10 @@ function ConfirmModal({ open, title, message, confirmLabel, busy, onConfirm, onC
 }
 
 const cloneCfg = (c) => JSON.parse(JSON.stringify(c));
+
+// اسم فئة الإشارة (تجميع الإشارات E1E8) واسم الفحص بالـ id
+const catLabel = (id) => SIGNAL_CATEGORIES.find((c) => c.id === id)?.label || id;
+const checkTitle = (id) => WINDOWS_SECURITY_CHECKS.find((c) => c.id === id)?.title || id;
 
 // ─── الصفحة ─────────────────────────────────────────────
 export default function SuperSecurityChecks() {
@@ -184,8 +212,12 @@ export default function SuperSecurityChecks() {
   const q = query.trim().toLowerCase();
   const matches = useCallback((c) => {
     if (!q) return true;
-    const hay = [c.id, c.title, c.simple || '', c.what, c.detects || '', c.event || '', c.error?.code || '', c.error?.message || '']
-      .join(' ').toLowerCase();
+    const hay = [
+      c.id, c.title, c.simple || '', c.what, c.detects || '', c.event || '',
+      ...(c.extra_events || []),
+      c.error?.code || '', c.error?.message || '',
+      ...(c.alt_errors || []).flatMap((a) => [a.code || '', a.label || '']),
+    ].join(' ').toLowerCase();
     return hay.includes(q.replace(/^0x/, '')) || hay.includes(q);
   }, [q]);
 
@@ -224,7 +256,7 @@ export default function SuperSecurityChecks() {
       setSaved(cloneCfg(merged));
       setIsCustom(false);
       setConfirmReset(false);
-      showToast('تمت إعادة كل الفحوصات للوضع الافتراضي (مفعّلة)');
+      showToast('تمت إعادة كل الفحوصات للوضع الافتراضي');
     } catch (e) {
       showToast(e.message || 'فشلت إعادة الضبط', 'error');
     } finally {
@@ -249,7 +281,7 @@ export default function SuperSecurityChecks() {
             <p>شغّل أو اقفل أي فحص من غير تحديث للتطبيق، وتحكّم هل يبعت تقارير ولا لأ. جنب كل فحص مكتوب الخطأ اللي بيظهر للمستخدم، عشان لو طالب بلّغك بالكود تعرف الفحص فورًا.</p>
           </div>
           <div className="sc-pills">
-            <span className={`sc-pill ${isCustom ? 'custom' : ''}`}>{isCustom ? 'مخصصة' : 'الافتراضية (كله مفعّل)'}</span>
+            <span className={`sc-pill ${isCustom ? 'custom' : ''}`}>{isCustom ? 'مخصصة' : 'الافتراضية'}</span>
             {dirty && <span className="sc-pill unsaved">{dirtyCount} تعديل غير محفوظ</span>}
           </div>
         </div>
@@ -294,6 +326,26 @@ export default function SuperSecurityChecks() {
               </div>
             </section>
 
+            {/* ── تجميع الإشارات (E1E8) ── */}
+            {!q && (
+              <section className="sc-card">
+                <div className="sc-card-title">تجميع الإشارات (كود E1E8)</div>
+                <p className="sc-cat-intro">
+                  الفحوصات البنيوية وبعض الفحوصات التانية مبتحجبش لوحدها. كل إشارة بتتحسب في فئة مستقلة، ولو فئتين مختلفتين أو أكتر اتلقطوا في نفس الفحص، التطبيق بيحجب حجب قوي لاصق بالكود E1E8.
+                  الإشارة بتدخل فئتها بس لو الفحص التابعة له «مفعّل»، وعشان الحجب يتنفّذ لازم كمان يكون فحص «خيط غريب في ذاكرة التطبيق + تجميع الإشارات» مفعّل. فئة واحدة لوحدها بتتبلّغ بس.
+                </p>
+                <div className="sc-cat-grid">
+                  {SIGNAL_CATEGORIES.map((cat) => (
+                    <div key={cat.id} className="sc-cat-box">
+                      <b>{cat.label}</b>
+                      <p>{cat.signals}</p>
+                      <span>{cat.checks.map(checkTitle).join(' • ')}</span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
             {/* ── بحث ── */}
             <div className="sc-search">
               <SearchIcon />
@@ -329,6 +381,9 @@ export default function SuperSecurityChecks() {
                           <div className="sc-row-head">
                             <h3>{c.title}</h3>
                             <span className={`sc-mode ${mode.tone}`}>{mode.label}</span>
+                            {(() => { const st = stickyInfo(c); return st ? <span className={`sc-sticky ${st.tone}`} title={st.tip}>{st.label}</span> : null; })()}
+                            {c.category && <span className="sc-cat" title="الفئة اللي إشارة الفحص ده بتتحسب فيها في «تجميع الإشارات» (فئتين مختلفتين أو أكتر في نفس الفحص = حجب E1E8)">فئة الإشارة: {catLabel(c.category)}</span>}
+                            {c.aggregate_only && <span className="sc-cat agg" title="الفحص ده لوحده بيتسجّل ويتبلّغ بس، ومبيحجبش غير لما يتجمع مع فئة مستقلة تانية">بيحجب بالتجميع فقط</span>}
                             {modified && <span className="sc-mod-dot" title="تعديل غير محفوظ" />}
                           </div>
 
@@ -349,7 +404,9 @@ export default function SuperSecurityChecks() {
                               {c.note && <p><b>ملحوظة:</b> {c.note}</p>}
                               <p className="sc-meta" dir="ltr">
                                 id: {c.id}
-                                {c.event ? `  |  server log: security_event:${c.event}` : '  |  no server report'}
+                                {c.event
+                                  ? `  |  server log: ${[c.event, ...(c.extra_events || [])].map((ev) => `security_event:${ev}`).join(' , ')}`
+                                  : '  |  no server report'}
                                 {c.sticky ? '  |  sticky until restart' : ''}
                               </p>
                             </div>
@@ -396,6 +453,7 @@ export default function SuperSecurityChecks() {
                       <div className="sc-details always">
                         <p><b>بيعمل إيه:</b> {f.what}</p>
                         <p><b>التحكم:</b> {f.control}</p>
+                        {f.event && <p className="sc-meta" dir="ltr">server log: security_event:{f.event}</p>}
                       </div>
                     </div>
                   </article>
@@ -418,8 +476,8 @@ export default function SuperSecurityChecks() {
 
             <p className="sc-note">
               التطبيق بيسأل السيرفر عن الإعدادات في كل فتحة، وكل 15 دقيقة أثناء التشغيل، وعند الضغط على «إعادة المحاولة» في شاشة الحظر.
-              لو السيرفر مردّش، التطبيق بيستخدم الافتراضي المدمج فيه (كل الفحوصات مفعّلة وتقاريرها شغّالة، ما عدا «منع التشغيل لو الجهاز رفض الوضع الحصري» فهو مقفول افتراضيًا).
-              لو فحص اتقفل وفيه طالب كان محجوب بحجب «لاصق»، بيتفك عنه عند أول تحديث للإعدادات من غير ما يقفل التطبيق.
+              لو السيرفر مردّش، التطبيق بيستخدم الافتراضي المدمج فيه (كل الفحوصات مفعّلة وتقاريرها شغّالة، ما عدا «منع التشغيل لو الجهاز رفض الوضع الحصري» فهو مقفول افتراضيًا، و«إدخال ماوس محقون» فهو «مراقبة فقط» افتراضيًا).
+              لو فحص اتقفل وفيه طالب كان محجوب بحجب «لاصق»، بيتفك عنه عند أول تحديث للإعدادات من غير ما يقفل التطبيق (الاستثناء: الكود E1C1 لو سببه «نبض المراقب البنيوي»، بيتفك بقفل «تعطيل الفحوصات نفسها»). الفحوصات البنيوية الجديدة مفعّلة افتراضيًا بتقاريرها، وقياسها الأساسي اتعمل على جهاز واحد، فراجع التقارير (structural_memory / export_hooks / handle_holders / would_block) على أجهزة فيها مضاد فيروسات قبل ما تعتمد عليها.
               تقارير الأمان بتظهر في لوج السيرفر باسم security_event:&lt;الاسم&gt;.
             </p>
           </>
@@ -429,7 +487,7 @@ export default function SuperSecurityChecks() {
       <ConfirmModal
         open={confirmReset}
         title="إعادة الفحوصات للوضع الافتراضي؟"
-        message="هيتم حذف كل التخصيصات المحفوظة، وكل الفحوصات هترجع مفعّلة بتقاريرها (ما عدا خيار منع التشغيل عند رفض الوضع الحصري)، عند الفتح القادم للتطبيق."
+        message="هيتم حذف كل التخصيصات المحفوظة، وكل الفحوصات هترجع للافتراضي: مفعّلة بتقاريرها، ما عدا «منع التشغيل عند رفض الوضع الحصري» (مقفول) و«إدخال ماوس محقون» (مراقبة فقط)، عند الفتح القادم للتطبيق."
         confirmLabel="نعم، أعد الضبط"
         busy={saving}
         onConfirm={handleResetAll}
@@ -482,6 +540,19 @@ export default function SuperSecurityChecks() {
         .sc-mode.on { color: #22c55e; background: rgba(34,197,94,0.1); border-color: rgba(34,197,94,0.35); }
         .sc-mode.watch { color: #f59e0b; background: rgba(245,158,11,0.1); border-color: rgba(245,158,11,0.4); }
         .sc-mode.off { color: var(--text-muted); background: var(--bg-elevated); }
+        .sc-sticky { display: inline-block; padding: 3px 11px; border-radius: 999px; font-size: 0.74rem; font-weight: 800; border: 1px solid var(--border); white-space: nowrap; cursor: help; }
+        .sc-sticky.yes { color: #ef4444; background: rgba(239,68,68,0.1); border-color: rgba(239,68,68,0.4); }
+        .sc-sticky.part { color: #f59e0b; background: rgba(245,158,11,0.1); border-color: rgba(245,158,11,0.4); }
+        .sc-sticky.no { color: var(--text-secondary); background: var(--bg-elevated); }
+        .sc-cat { display: inline-block; padding: 3px 11px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; border: 1px solid var(--border); color: var(--text-secondary); background: var(--bg-elevated); white-space: nowrap; cursor: help; }
+        .sc-cat.agg { color: #38bdf8; background: rgba(56,189,248,0.1); border-color: rgba(56,189,248,0.4); }
+        .sc-cat-intro { margin: 0 0 14px; font-size: 0.85rem; line-height: 1.9; color: var(--text-secondary); }
+        .sc-cat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+        .sc-cat-box { min-width: 0; padding: 12px 14px; border-radius: 12px; background: var(--bg-elevated); border: 1px solid var(--border); }
+        .sc-cat-box b { display: block; margin-bottom: 4px; font-size: 0.9rem; color: var(--text-primary); }
+        .sc-cat-box p { margin: 0 0 8px; font-size: 0.8rem; line-height: 1.8; color: var(--text-secondary); }
+        .sc-cat-box span { display: block; font-size: 0.74rem; line-height: 1.7; color: var(--text-muted); }
+        @media (max-width: 760px) { .sc-cat-grid { grid-template-columns: minmax(0, 1fr); } }
         .sc-mode.fixed { color: var(--text-secondary); background: var(--bg-elevated); }
 
         /* search */
@@ -519,6 +590,7 @@ export default function SuperSecurityChecks() {
         .sc-err-title { font-size: 0.9rem; font-weight: 800; color: var(--text-primary); margin-bottom: 3px; }
         .sc-err-msg { font-size: 0.86rem; line-height: 1.8; color: var(--text-primary); }
         .sc-err-en { margin-top: 4px; font-size: 0.78rem; line-height: 1.6; color: var(--text-muted); text-align: left; }
+        .sc-err-alt { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
         .sc-err-sub { margin-top: 6px; font-size: 0.72rem; font-family: monospace; color: var(--text-muted); text-align: left; }
         .sc-err-when { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 0.78rem; line-height: 1.7; color: var(--text-secondary); }
 

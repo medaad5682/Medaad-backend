@@ -9,6 +9,7 @@
 import { supabase } from '../../../../lib/core/supabaseClient';
 import { requireSuperAdmin } from '../../../../lib/auth/dashboardHelper';
 import { invalidateAppVersions } from '../../../../lib/cache/appVersionCache'; // 📱 إبطال كاش check-version
+import { resolveWindowsRelease } from '../../../../lib/media/windowsRelease'; // 🪟 ملف الويندوز على الـ VPS
 
 const PLATFORMS = ['android', 'ios', 'huawei', 'windows']; // 🪟 أضيفت windows
 const VERSION_REGEX = /^\d+(\.\d+){0,3}$/;
@@ -50,7 +51,7 @@ export default async function handler(req, res) {
 
   // 3. تحديث البيانات (PUT)
   if (req.method === 'PUT') {
-    const { id, min_version, latest_version, force_update, message, store_url } = req.body;
+    const { id, min_version, latest_version, force_update, message, store_url, file_path } = req.body;
 
     if (!id) return res.status(400).json({ error: 'معرّف الصف مطلوب' });
 
@@ -58,6 +59,27 @@ export default async function handler(req, res) {
     if (validationError) return res.status(400).json({ error: validationError });
 
     try {
+      // 🪟 file_path يخص صف الويندوز بس (اللوحة بتبعت الصف كله، فبنتجاهله لباقي المنصات)
+      let filePathUpdate; // undefined = متغيّرش
+      if (file_path !== undefined) {
+        const { data: row, error: rowError } = await supabase
+          .from('app_versions').select('platform').eq('id', id).single();
+        if (rowError || !row) return res.status(404).json({ error: 'الصف غير موجود' });
+
+        if (row.platform === 'windows') {
+          const name = typeof file_path === 'string' ? file_path.trim() : '';
+          if (name === '') {
+            filePathUpdate = null; // رجوع لرابط الأدمن (store_url)
+          } else if (!resolveWindowsRelease(name)) {
+            return res.status(400).json({
+              error: 'الملف غير صالح أو مش موجود في storage/windows على السيرفر (الاسم: حروف إنجليزية/أرقام/نقطة/شرطة، والامتداد zip أو exe أو msi أو msix)',
+            });
+          } else {
+            filePathUpdate = name;
+          }
+        }
+      }
+
       const { data, error } = await supabase
         .from('app_versions')
         .update({
@@ -66,6 +88,7 @@ export default async function handler(req, res) {
           force_update,
           message,
           store_url: typeof store_url === 'string' ? store_url.trim() : store_url,
+          file_path: filePathUpdate,
           updated_at: new Date(),
         })
         .eq('id', id)

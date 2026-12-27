@@ -2,7 +2,7 @@
 // 🛡️ التحكم في فحوصات أمان تطبيق Windows (سوبر أدمن فقط)
 //   GET    → الإعدادات الحالية (المخصصة أو الافتراضية)
 //   POST   → حفظ { report_only, reports_enabled, checks: { <id>: { enabled, report } } }
-//   DELETE → إعادة كل شيء للوضع الافتراضي (يحذف الصف، فالتطبيق يرجع لافتراضيه المدمج = كله مفعّل)
+//   DELETE → إعادة كل شيء للوضع الافتراضي (يحذف الصف، فالتطبيق يرجع لافتراضيه المدمج)
 // مخزّن في app_settings (key = windows_security_config) — مفيش SQL migration.
 // مستقل عن /settings عمداً (نفس سبب app-theme.js: ذاك الـ POST بيعمل upsert لمفاتيحه كلها).
 import { supabase } from '../../../../lib/core/supabaseClient';
@@ -82,7 +82,7 @@ export default async function handler(req, res) {
       console.info(`[security-checks] reset to defaults by=${who}`);
       return res.status(200).json({
         success: true,
-        message: 'تمت إعادة الفحوصات للوضع الافتراضي (كلها مفعّلة)',
+        message: 'تمت إعادة الفحوصات للوضع الافتراضي',
         config: DEFAULT_WINDOWS_SECURITY_CONFIG,
       });
     } catch (err) {
