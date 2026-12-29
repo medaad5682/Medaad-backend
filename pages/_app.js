@@ -6,6 +6,7 @@ import '../styles/globals.css';
 function MyApp({ Component, pageProps }) {
   const router = useRouter();
   const isSuperAdminRoute = router.pathname.startsWith('/admin/super');
+  const isTeacherRoute = router.pathname.startsWith('/admin/teacher');
 
   useEffect(() => {
     // لا نفعّل حماية النسخ/الفحص داخل لوحة السوبر أدمن فقط
@@ -23,14 +24,15 @@ function MyApp({ Component, pageProps }) {
       }
     };
 
-    document.addEventListener('contextmenu', handleContextMenu);
+    // داشبورد المدرس: نسمح بالكليك يمين (نسخ/لصق) ونمنع بس اختصارات الفحص
+    if (!isTeacherRoute) document.addEventListener('contextmenu', handleContextMenu);
     document.addEventListener('keydown', handleKeyDown);
 
     return () => {
       document.removeEventListener('contextmenu', handleContextMenu);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isSuperAdminRoute]);
+  }, [isSuperAdminRoute, isTeacherRoute]);
 
   return <Component {...pageProps} />;
 }

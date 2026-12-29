@@ -196,6 +196,45 @@ export default function ContentManager() {
       }
   };
 
+  // ✅ السماح بتحديد ونسخ النص جوه الكروت القابلة للسحب:
+  // المتصفح بيمنع تحديد النص جوه أي عنصر draggable، فبنخلي العنصر قابل للسحب
+  // بس لما المدرس يضغط على أيقونة السحب (drag handle)، وفي أي مكان تاني النص يتحدد عادي.
+  useEffect(() => {
+    const HANDLE_SEL = '.drag-handle, .drag-handle-abs';
+    let downPos = null;
+
+    const onMouseDownCapture = (e) => {
+      downPos = { x: e.clientX, y: e.clientY };
+      const target = e.target;
+      if (!target || !target.closest) return;
+      const handle = target.closest(HANDLE_SEL);
+      let el = target.closest('.draggable-item');
+      while (el) {
+        // العنصر يتسحب فقط لو الضغطة على الـ handle الخاص بيه هو
+        el.draggable = !!handle && handle.closest('.draggable-item') === el;
+        el = el.parentElement ? el.parentElement.closest('.draggable-item') : null;
+      }
+    };
+
+    // لو المدرس حدّد نص بالسحب ورفع الماوس فوق الكارت، منفتحش الكارت بالغلط
+    const onClickCapture = (e) => {
+      if (!downPos) return;
+      const moved = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 4;
+      const sel = window.getSelection && window.getSelection();
+      if (moved && sel && !sel.isCollapsed && String(sel).trim()) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    };
+
+    document.addEventListener('mousedown', onMouseDownCapture, true);
+    document.addEventListener('click', onClickCapture, true);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDownCapture, true);
+      document.removeEventListener('click', onClickCapture, true);
+    };
+  }, []);
+
   useEffect(() => { 
       window.scrollTo(0, 0);
       refreshView(); 
