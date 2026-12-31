@@ -147,6 +147,7 @@ export default function SuperLayout({ children, title }) {
     { name: 'عجلة الحظ', path: '/admin/super/wheel', icon: <WheelIcon /> },
     { name: 'التقارير المالية', path: '/admin/super/finance', icon: <FinanceIcon /> },
     { name: 'حاسبة التسعير', path: '/admin/super/pricing-calculator', icon: <CalcIcon /> },
+    { name: 'باقات الأسعار (صفحة المدرسين)', path: '/admin/super/pricing-plans', icon: <CouponIcon /> },
     { name: 'إرسال الإشعارات', path: '/admin/super/notifications', icon: <NotifIcon /> },
     { name: 'الاستبيانات وآراء الطلاب', path: '/admin/super/surveys', icon: <SurveyIcon /> },
     { name: 'إعدادات المنصة', path: '/admin/super/settings', icon: <SettingsIcon /> },
